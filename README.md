@@ -133,6 +133,22 @@ bash build.sh
 
 发版只需改 `build.sh` 顶部的 `VER_NEW`，`versionCode` 会自动推导成 `主*10000 + 次*100 + 修订`。
 
+### 发版顺序（标签要打在最终提交上）
+
+1. 改代码 → `build.sh` 把 `VER_NEW` 提到新版本 → 打包
+2. `update.json` 的 `versionCode` / `versionName` / `note` 同步成新版本
+3. 新 APK 与 `src/` 同步进本仓库，`git add -A && git commit && git push origin master`
+4. **确认 master 已经是刚才那次提交**，再建发行版：标签填 `v<版本>`、目标分支选 `master`（标签会打在 master 当前 HEAD 上）、附件传 `nojump-<版本>.apk`、不勾「预发布」
+5. 发行版建好后不要再往 master 推功能提交 —— 标签是固定的，之后的提交不会进源码包
+
+标签名不能复用（已发布过会提示「该标签已经存在发行版」），删标签会连带删掉发行版和附件。想更明确地控制标签指向，也可以先打标签再建发行版：
+
+```bash
+git checkout master && git pull
+git tag -a v1.8.2 -m "v1.8.2"
+git push origin v1.8.2
+```
+
 ---
 
 ## 更新清单
