@@ -14,8 +14,9 @@
 
 | 版本 | 说明 | 下载 |
 |---|---|---|
-| **v1.8.0** | 最新版 | [nojump-1.8.0.apk](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.0.apk) |
-| 历史版本 | 全部发行包 | [Releases](https://gitee.com/leyulvmax/appjump/releases) |
+| **v1.8.1** | 最新版 | [nojump-1.8.1.apk](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.1.apk) |
+| v1.8.0 | 上一版 | [nojump-1.8.0.apk](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.0.apk) |
+| 全部版本 | 含历史发行包 | [Releases](https://gitee.com/leyulvmax/appjump/releases) |
 
 安装前请确认已装 LSPosed（Magisk / KernelSU + Zygisk）。装完在 LSPosed 里启用模块、作用域勾选**系统框架**，然后重启手机。之后不需要再打开它。
 
@@ -68,6 +69,7 @@
 - **不拖慢系统**：判定 1ms、弹窗首帧 43ms；默认不反序列化 Intent extras。
 - **桌面 / 系统不记录**：桌面点图标、系统拉起组件既不拦也不写历史。
 - **横竖屏都适配**：横屏弹窗收窄居中、左右两栏，四项勾选一屏放得下。
+- **规则可带走**：设置页一键导出成 JSON，换机或分享给别人时导入合并，不覆盖本机已有条目。
 
 ---
 
@@ -85,6 +87,12 @@
 ---
 
 ## 更新说明
+
+### v1.8.1
+
+- 新增「导出规则 / 导入规则」：设置页 → 规则备份，导出成 JSON 文件，换机或分享给别人时导入
+- 导入是合并：同样的匹配（来源 / 目标 / host / 页面）本机已有时保留本机判定，重复导入不会翻倍
+- 导出内容只有规则和三份名单，不含开关状态（仅记录、记录 extras 这些是本机偏好）
 
 ### v1.8.0
 
@@ -131,8 +139,8 @@ bash build.sh
 
 ```json
 {
-  "versionCode": 10800,
-  "versionName": "1.8.0",
+  "versionCode": 10801,
+  "versionName": "1.8.1",
   "url": "https://gitee.com/leyulvmax/appjump/releases",
   "note": "本次改了什么"
 }

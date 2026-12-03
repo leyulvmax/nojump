@@ -31,7 +31,10 @@ import com.lyl.nojump.core.HookStatus;
 import com.lyl.nojump.core.Rules;
 import com.lyl.nojump.core.UpdateChecker;
 import com.lyl.nojump.data.LiveSync;
+import com.lyl.nojump.data.RuleFile;
 import com.lyl.nojump.data.RulesRepo;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -54,6 +57,9 @@ public class MainActivity extends Activity {
     private static final int TAB_ABOUT = 3;
     private static final String[] TAB_LABELS = {"主页", "功能", "设置", "关于"};
     private static final int[] TAB_ICONS = {Glyph.HOME, Glyph.SLIDERS, Glyph.HEX, Glyph.INFO};
+    /** 规则文件选择器：都用 SAF，不碰存储权限，也不用管各家 ROM 的分区差异 */
+    private static final int REQ_EXPORT = 0x51;
+    private static final int REQ_IMPORT = 0x52;
 
     /** 捐赠链接：填好之后「打开爱发电 / 打开 Ko-fi」才会跳转 */
     private static final String DONATE_AFDIAN = "https://afdian.com/a/leyulv";
@@ -565,8 +571,110 @@ public class MainActivity extends Activity {
         });
         linearLayout.addView(linearLayoutCard2);
 
+        linearLayout.addView(UiKit.section(this, "规则备份"));
+        LinearLayout linearLayoutCard3 = cardBox();
+        navCard(linearLayoutCard3, Glyph.EXPORT, UiKit.ACCENT, "导出规则", "把规则和名单存成一个 JSON 文件", new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                exportRules();
+            }
+        });
+        linearLayoutCard3.addView(UiKit.divider(this, 68.0f));
+        navCard(linearLayoutCard3, Glyph.IMPORT, UiKit.OK, "导入规则", "从文件合并进来，不覆盖已有条目", new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                importRules();
+            }
+        });
+        linearLayout.addView(linearLayoutCard3);
+
         linearLayout.addView(UiKit.spacer(this, 18.0f));
         linearLayout.addView(hintCard("规则按「来源 / 目标 / 页面」三级匹配，黑名单优先级最高：名单里的应用发起的任何跳转都会被直接拦掉。"));
+    }
+
+    // ---------------------------------------------------------------- 规则备份
+
+    /** 导出：交给系统文件选择器挑位置，App 自己不碰存储权限 */
+    private void exportRules() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("application/json");
+            intent.putExtra(Intent.EXTRA_TITLE, RuleFile.fileName());
+            startActivityForResult(intent, REQ_EXPORT);
+        } catch (Throwable th) {
+            toast("没有可用的文件选择器");
+        }
+    }
+
+    /** 导入：类型放开成任意，各家文件管理器对 .json 的 MIME 认定不一致，锁死会选不中 */
+    private void importRules() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            startActivityForResult(intent, REQ_IMPORT);
+        } catch (Throwable th) {
+            toast("没有可用的文件选择器");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        Uri uri = data.getData();
+        if (requestCode == REQ_EXPORT) {
+            writeRuleFile(uri);
+        } else if (requestCode == REQ_IMPORT) {
+            readRuleFile(uri);
+        }
+    }
+
+    private void writeRuleFile(Uri uri) {
+        String text = RuleFile.exportText(this);
+        if (text == null || text.length() < 3) {
+            toast("导出失败");
+            return;
+        }
+        try {
+            OutputStream out = getContentResolver().openOutputStream(uri, "wt");
+            if (out == null) {
+                toast("写入失败");
+                return;
+            }
+            try {
+                out.write(text.getBytes("UTF-8"));
+                out.flush();
+            } finally {
+                out.close();
+            }
+            toast("已导出 " + this.rules.rules.size() + " 条规则");
+        } catch (Throwable th) {
+            toast("写入失败：" + th.getMessage());
+        }
+    }
+
+    private void readRuleFile(Uri uri) {
+        try {
+            InputStream in = getContentResolver().openInputStream(uri);
+            int[] result = RuleFile.importText(this, RuleFile.readAll(in));
+            this.rules = RulesRepo.load(this);
+            refresh();
+            if (result[0] == 0 && result[1] == 0) {
+                toast("没有新内容，这些规则本机都已经有了");
+            } else {
+                toast("已导入 " + result[0] + " 条规则、"
+                        + result[1] + " 个名单条目，现有 " + result[2] + " 条规则");
+            }
+        } catch (IllegalArgumentException e) {
+            String message = e.getMessage();
+            toast(message == null || message.isEmpty() ? "导入失败" : message);
+        } catch (Throwable th) {
+            toast("读取失败：" + th.getMessage());
+        }
     }
 
     /** 关于页：版本与署名 */

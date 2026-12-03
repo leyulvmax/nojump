@@ -32,6 +32,8 @@ public final class Glyph extends View {
     public static final int HEART = 18;
     public static final int SEAL = 19;
     public static final int REFRESH = 20;
+    public static final int EXPORT = 21;
+    public static final int IMPORT = 22;
 
     private final Paint paint = new Paint(1);
     private final Path path = new Path();
@@ -269,6 +271,34 @@ public final class Glyph extends View {
                 this.path.moveTo(13.1f, 2.9f);
                 this.path.lineTo(17.6f, 4.9f);
                 this.path.lineTo(15.6f, 9.1f);
+                canvas.drawPath(this.path, this.paint);
+                break;
+            case EXPORT:
+                // 托盘 + 向上的箭头：规则送出去
+                this.path.moveTo(4.6f, 15.0f);
+                this.path.lineTo(4.6f, 19.8f);
+                this.path.lineTo(19.4f, 19.8f);
+                this.path.lineTo(19.4f, 15.0f);
+                canvas.drawPath(this.path, this.paint);
+                canvas.drawLine(12.0f, 16.6f, 12.0f, 4.6f, this.paint);
+                this.path.reset();
+                this.path.moveTo(7.8f, 8.6f);
+                this.path.lineTo(12.0f, 4.4f);
+                this.path.lineTo(16.2f, 8.6f);
+                canvas.drawPath(this.path, this.paint);
+                break;
+            case IMPORT:
+                // 同一个托盘，箭头朝下：规则收进来
+                this.path.moveTo(4.6f, 15.0f);
+                this.path.lineTo(4.6f, 19.8f);
+                this.path.lineTo(19.4f, 19.8f);
+                this.path.lineTo(19.4f, 15.0f);
+                canvas.drawPath(this.path, this.paint);
+                canvas.drawLine(12.0f, 4.6f, 12.0f, 16.6f, this.paint);
+                this.path.reset();
+                this.path.moveTo(7.8f, 12.4f);
+                this.path.lineTo(12.0f, 16.6f);
+                this.path.lineTo(16.2f, 12.4f);
                 canvas.drawPath(this.path, this.paint);
                 break;
             default:
