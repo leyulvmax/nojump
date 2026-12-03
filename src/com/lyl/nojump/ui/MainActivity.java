@@ -114,6 +114,13 @@ public class MainActivity extends Activity {
      */
     static boolean suppressNextResume;
 
+    /**
+     * 上一次销毁是旋转 / 分屏这种配置变化。重建之后不算「打开软件」，
+     * 不然转个屏幕就又把更新卡片弹一遍。
+     */
+    private static boolean configRecreated;
+    private boolean skipOpenCheck;
+
     /** 名单弹层里的临时勾选，点「保存」才提交 */
     private final Set<String> pending = new HashSet<String>();
 
@@ -1738,6 +1745,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle bundle) {
         super.onCreate(bundle);
+        this.skipOpenCheck = configRecreated;
+        configRecreated = false;
         UiKit.init(this);
         try {
             getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(UiKit.BG));
@@ -1776,9 +1785,11 @@ public class MainActivity extends Activity {
         boolean reopened = this.leftApp;
         this.leftApp = false;
         if (!this.firstResume) {
-            // 冷启动 / 新建实例：这次就是「打开软件」
+            // 冷启动 / 新建实例：这次就是「打开软件」。旋转重建不算。
             this.firstResume = true;
-            autoCheckUpdate();
+            if (!this.skipOpenCheck) {
+                autoCheckUpdate();
+            }
             return;
         }
         // 从后台回来（确认框点完、或者去别的应用转了一圈）就补一次。
@@ -1800,6 +1811,14 @@ public class MainActivity extends Activity {
         if (!isFinishing()) {
             this.leftApp = true;
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (isChangingConfigurations()) {
+            configRecreated = true;
+        }
+        super.onDestroy();
     }
 
     /** 后台对一次账，有变化才重画；滚动位置保持不变，别把人甩回列表顶部 */
