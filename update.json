@@ -1,6 +1,6 @@
 {
-  "versionCode": 10801,
-  "versionName": "1.8.1",
+  "versionCode": 10802,
+  "versionName": "1.8.2",
   "url": "https://gitee.com/leyulvmax/appjump/releases",
-  "note": "新增规则导出 / 导入；导入为合并，不覆盖已有条目"
+  "note": "临时测试：弹卡片时机；临时测试：旋转屏幕不重复弹"
 }
