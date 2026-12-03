@@ -1,0 +1,416 @@
+package com.lyl.nojump.core;
+
+import android.content.ComponentName;
+import android.content.Intent;
+import android.os.Bundle;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/* JADX INFO: loaded from: classes.dex */
+public final class Engine {
+    private static final Map<String, Long> PAY_JUMPS = new ConcurrentHashMap();
+    private static volatile String homePkg;
+    /** 上一次尝试解析桌面的时间：解析失败也别每次跳转都重试一遍 */
+    private static volatile long homeTryMs;
+
+    private Engine() {
+    }
+
+    private static Decision checkPayment(Rules rules, Intent intent, String str, String str2, String str3) {
+        long jCurrentTimeMillis = System.currentTimeMillis();
+        if (rules.aliPkg != null && rules.aliPkg.equals(str2)) {
+            rememberPay(str, str2, jCurrentTimeMillis);
+            return Decision.allow("pay:alipay", str2, str3);
+        }
+        if (rules.wxPkg != null && rules.wxPkg.equals(str2) && intent.getIntExtra("_wxapi_command_type", -1) == rules.wxPayCmd) {
+            rememberPay(str, str2, jCurrentTimeMillis);
+            return Decision.allow("pay:wechat", str2, str3);
+        }
+        Long l = PAY_JUMPS.get(str2 + "|" + str);
+        if (l == null || jCurrentTimeMillis - l.longValue() >= ((long) rules.payBackTtlSec) * 1000) {
+            return null;
+        }
+        return Decision.allow("pay:back", str2, str3);
+    }
+
+    public static Decision decide(Intent intent, int i, String str, int i2) {
+        try {
+            return decideInner(intent, i, str, i2);
+        } catch (Throwable th) {
+            LogSink.error("Engine.decide", th);
+            return Decision.allow("exception", null, null);
+        }
+    }
+
+    private static Decision decideInner(Intent intent, int i, String str, int i2) {
+        Decision decisionBlock;
+        Decision decisionCheckPayment;
+        String[] strArrPackagesForUid;
+        Rules rules = RuleStore.get();
+        if (RuleStore.isDisabled()) {
+            return Decision.allow("disabled", null, null);
+        }
+        if (rules == null || !rules.enabled) {
+            return Decision.allow("off", null, null);
+        }
+        if (!PkgCache.isReady()) {
+            return Decision.allow("no-pm", null, null);
+        }
+        if (intent == null) {
+            return Decision.allow("null-intent", null, null);
+        }
+        ComponentName component = intent.getComponent();
+        if (component != null && K.OWN.equals(component.getPackageName())) {
+            return Decision.allow("self", null, null);
+        }
+        if (str == null && (strArrPackagesForUid = PkgCache.packagesForUid(i)) != null && strArrPackagesForUid.length > 0) {
+            str = strArrPackagesForUid[0];
+        }
+        if (str == null) {
+            str = "uid:" + i;
+        }
+        if (K.OWN.equals(str)) {
+            return Decision.allow("own-caller", null, null);
+        }
+        if (i == 1000) {
+            return Decision.allow("sys-caller", null, null);
+        }
+        if (str != null && (str.contains("smartsidebar") || str.contains("floatwindow"))) {
+            return Decision.allow("sidebar", null, null);
+        }
+        String packageName = component != null ? component.getPackageName() : intent.getPackage();
+        if (packageName == null) {
+            packageName = PkgCache.resolve(intent, i2);
+        }
+        if (packageName == null) {
+            // 解析不到唯一目标。最常见的原因是「两个以上应用都能接、又没有设默认」——
+            // 装了两个浏览器再点链接就是这样：resolveActivity 遇到歧义直接返回 null。
+            // 以前这个 null 一路变成 unresolved 放行，于是「跳浏览器」这类跳转
+            // 既不弹框也不记录，看着像拦截失效。这里补上：
+            //   恰好一个候选 → 就当它是目标，照常走规则/询问；
+            //   多个候选     → 目标由用户在系统选择器里定，但「要跳出去」本身仍然要问一次。
+            String[] strArrCand = Chooser.candidates(intent);
+            if (strArrCand != null && strArrCand.length == 1) {
+                packageName = strArrCand[0];
+            } else if (strArrCand != null && strArrCand.length > 1) {
+                // 黑名单在这里也要生效：名单里的应用跳浏览器同样该拦，不能借「多候选」绕过去
+                Decision decisionBlack = blacklist(rules, str, intent, null);
+                if (decisionBlack != null) {
+                    return decisionBlack;
+                }
+                String strHostCand = hostOf(intent);
+                if (Diag.first("chooser-view:" + strHostCand)) {
+                    Diag.log("multi-candidate " + str + " -> " + strArrCand.length + " apps host=" + strHostCand);
+                }
+                return rules.logOnly
+                        ? Decision.allow("logonly:chooser-view", null, strHostCand)
+                        : Decision.ask("chooser-view", null, strHostCand);
+            }
+        }
+        if (packageName == null) {
+            return Decision.allow("unresolved", null, null);
+        }
+        if (packageName.equals(str)) {
+            return Decision.allow("same-app", packageName, null);
+        }
+        PkgCache.AppInfo appInfo = PkgCache.appInfo(packageName, i2);
+        if (appInfo != null && appInfo.uid == i) {
+            return Decision.allow("same-uid", packageName, null);
+        }
+        // 桌面拉起应用是用户最正常的一次操作。这条必须放在黑名单之前：万一有人照着
+        // 历史记录误把桌面加进了黑名单，桌面点任何图标都会被拦，手机等于废了，
+        // 只能连电脑删文件救回来。所以这里没有开关，永远放行。
+        if (isLauncher(str, i2)) {
+            return Decision.allow("launcher", packageName, hostOf(intent));
+        }
+        // 反过来：目标就是桌面（应用里点「返回桌面」、退到后台）也不该弹确认框，
+        // 更不该被拉黑名单拦下来 —— 那样连回桌面都回不去。
+        if (isLauncher(packageName, i2)) {
+            return Decision.allow("launcher-target", packageName, hostOf(intent));
+        }
+        // 应用黑名单：名单里的应用发起的任何跨应用跳转一律拦掉，连询问都不给。
+        // 放在所有规则之前 —— 这是对整个应用的定性，单条「放行某页面」的规则不该推翻它。
+        // 注意只拦跨应用：它自己内部的 Activity 跳转在上面的 same-app / same-uid 已经放行，
+        // 否则应用本身就是打不开的状态。
+        Decision decisionBlack = blacklist(rules, str, intent, packageName);
+        if (decisionBlack != null) {
+            return decisionBlack;
+        }
+        // 选择器中转：目标落在 intentresolver 上，说明这一跳是「让用户从多个应用里挑一个」，
+        // 真正要打开的应用此刻还没定。给它弹确认框只会显示成「→ IntentResolver」，
+        // 建的规则也记在这个中转应用头上 —— 而选择器本身就是一次用户选择，直接放行。
+        // （只有一个候选的情况在 StarterHook 里已经解包成真实目标，走不到这里。）
+        if (Chooser.isResolverPkg(packageName)) {
+            return Decision.allow("chooser", packageName, null);
+        }
+        // 页面级规则优先级最高：它比「目标白名单」「系统应用放行」「URI 授权默认询问」
+        // 都更具体，只有这样才谈得上「拦一个页面、其余照常」。
+        String strAct = activityOf(intent);
+        if (strAct == null && rules.hasActRules()) {
+            strAct = PkgCache.resolveAct(intent);
+        }
+        String strActHost = hostOf(intent);
+        String strActRule = str == null ? null : rules.findActRule(str, packageName, strAct, strActHost);
+        if (strActRule != null) {
+            if (Diag.first("act:" + strAct)) {
+                Diag.log("act rule: " + strAct + " -> " + strActRule);
+            }
+            Decision decisionAct = "rule:allow".equals(strActRule)
+                    ? Decision.allow("act-allow", packageName, strActHost, strAct)
+                    : Decision.block("act-block", packageName, strActHost, strAct);
+            if (!rules.logOnly || decisionAct.action == 0) {
+                return decisionAct;
+            }
+            return Decision.allow("logonly:act-block", packageName, strActHost, strAct);
+        }
+        String strHostOf = hostOf(intent);
+        // 显式规则优先于所有默认策略。以前包级规则只在「普通跳转」那一支里查，
+        // 于是带 URI 授权的跳转（分享文件、装 APK、相机→相册）明明写了拦截规则
+        // 还是照样弹窗 —— 弹窗里点「以后都拒绝」等于没生效。
+        String strFindRule = rules.findRule(str, packageName, strHostOf);
+        if (Diag.first("rule lookup")) {
+            Diag.log("rule lookup: src=" + str + " dst=" + packageName + " host=" + strHostOf + " n=" + rules.rules.size() + " hit=" + strFindRule);
+        }
+        if ("rule:allow".equals(strFindRule)) {
+            return Decision.allow("rule-allow", packageName, strHostOf);
+        }
+        if ("rule:block".equals(strFindRule)) {
+            return rules.logOnly
+                    ? Decision.allow("logonly:rule-block", packageName, strHostOf)
+                    : Decision.block("rule-block", packageName, strHostOf);
+        }
+        if (rules.allowTargetPackages.contains(packageName)) {
+            return Decision.allow("target-allowlist", packageName, strHostOf);
+        }
+        // 分享不询问。
+        //
+        // 分享的两次动作都是用户自己做的：点应用里的「分享」，再在系统面板里挑一个目标。
+        // 以前这里按「带 URI 授权的跳转」弹确认框，后果是这条链被改道掐断 —— 请求挂在
+        // 选择器的 ActivityRecord 上，选择器选完立刻 finish()，确认页被判成同一条启动的
+        // 一部分跟着消失，于是「选完应用没反应，文件也发不出去」。
+        // 想拦某个分享目标，用规则或黑名单，它们在上面已经判过了。
+        String strAction = intent.getAction();
+        if (Intent.ACTION_SEND.equals(strAction) || Intent.ACTION_SEND_MULTIPLE.equals(strAction)) {
+            return Decision.allow("share", packageName, strHostOf);
+        }
+        try {
+            int flags = intent.getFlags();
+            if ((flags & 1) == 0 && (flags & 2) == 0 && (flags & 64) == 0) {
+                if (intent.getClipData() != null && intent.getData() != null && "content".equals(intent.getData().getScheme())) {
+                    // 同理：目标是系统应用就放行，别让系统内的正常接力也弹窗
+                    if (rules.allowSystemApps && appInfo != null && appInfo.system
+                            && !rules.systemAppExceptions.contains(packageName)) {
+                        return Decision.allow("system-app-content", packageName, strHostOf);
+                    }
+                    return askOrFlow("content-handoff", packageName, strHostOf, str);
+                }
+                if (rules.allowCallerPackages.contains(str)) {
+                    return Decision.allow("caller-allowlist", packageName, strHostOf);
+                }
+                if (rules.allowPayment && (decisionCheckPayment = checkPayment(rules, intent, str, packageName, strHostOf)) != null) {
+                    return decisionCheckPayment;
+                }
+                if (rules.allowSystemApps && appInfo != null && appInfo.system && !rules.systemAppExceptions.contains(packageName)) {
+                    return Decision.allow("system-app", packageName, strHostOf);
+                }
+                // 走到这里说明没有任何显式规则命中，只能是问（或命中刚批准的流程链）
+                decisionBlock = askOrFlow("cross-app", packageName, strHostOf, str);
+                return (!rules.logOnly || decisionBlock.action == 0) ? decisionBlock : Decision.allow("logonly:" + decisionBlock.reason, packageName, strHostOf);
+            }
+            // 带 URI 授权的跳转（分享文件、装 APK、相机→相册）：这是第三方应用
+            // 唯一能绕过链式启动限制的口子，所以默认要问。
+            // 但如果目标是系统应用、又不在例外名单里，就放行 —— 否则相册、安装器
+            // 这类系统内接力每走一步都要点一次确认。
+            if (rules.allowSystemApps && appInfo != null && appInfo.system
+                    && !rules.systemAppExceptions.contains(packageName)) {
+                return Decision.allow("system-app-uri", packageName, strHostOf);
+            }
+            return askOrFlow("uri-grant", packageName, strHostOf, str);
+        } catch (Throwable unused) {
+        }
+        return Decision.allow("error", packageName, null);
+    }
+
+    /**
+     * 需要询问时，先看这一跳是不是「用户刚批准过的那条链」上的。
+     *
+     * 游戏拉 QQ 登录，QQ 内部还要再拉一次自己的授权页/另一个包，回来时又是反方向的一跳；
+     * 每一步都弹窗不但烦，而且中间任何一步被我们改道，它的 resultTo 就断了，
+     * 上游应用会收到 RESULT_CANCELED（表现就是「返回后提示取消了授权」）。
+     * 用户已经对这条链投过票，就不用再问第二次。
+     */
+    /**
+     * 应用黑名单：名单里的应用发起的任何跨应用跳转一律拦掉，连询问都不给。
+     *
+     * 只拦跨应用 —— 它自己内部的 Activity 跳转在 same-app / same-uid 已经放行，
+     * 否则名单里的应用连自己都打不开。返回 null 表示不属于名单。
+     */
+    private static Decision blacklist(Rules rules, String str, Intent intent, String strTarget) {
+        try {
+            if (rules == null || str == null || !rules.denyCallerPackages.contains(str)) {
+                return null;
+            }
+            String strHostBlack = hostOf(intent);
+            if (Diag.first("bl:" + str)) {
+                Diag.log("blacklist: " + str);
+            }
+            return rules.logOnly
+                    ? Decision.allow("logonly:blacklist", strTarget, strHostBlack, activityOf(intent))
+                    : Decision.block("caller-blacklist", strTarget, strHostBlack, activityOf(intent));
+        } catch (Throwable unused) {
+            return null;
+        }
+    }
+
+    private static Decision askOrFlow(String str, String str2, String str3, String str4) {
+        try {
+            if (Flow.isHot(str4, str2)) {
+                return Decision.allow("flow", str2, str3);
+            }
+        } catch (Throwable unused) {
+        }
+        return Decision.ask(str, str2, str3);
+    }
+
+    public static String describeExtras(Intent intent) {
+        try {
+            Bundle extras = intent.getExtras();
+            if (extras != null && !extras.isEmpty()) {
+                StringBuilder sb = new StringBuilder();
+                for (String str : extras.keySet()) {
+                    if (sb.length() > 0) {
+                        sb.append(',');
+                    }
+                    sb.append(str);
+                    if (sb.length() > 200) {
+                        break;
+                    }
+                }
+                return sb.toString();
+            }
+        } catch (Throwable unused) {
+        }
+        return "";
+    }
+
+    /**
+     * 「用户自己在点」的调用方：桌面、安卓系统（uid 1000 的 android 包）。
+     * 这类跳转不写历史记录 —— 一晚上几十条，会把真正的拦截记录全挤掉；
+     * 更不能让用户照着自己点出来的记录去建规则。
+     */
+    public static boolean isShellCaller(String str) {
+        if (str == null || str.length() == 0) {
+            return false;
+        }
+        if ("android".equals(str) || "com.android.shell".equals(str) || "com.android.systemui".equals(str)) {
+            return true;
+        }
+        return isLauncher(str, 0);
+    }
+
+    /**
+     * 常见桌面包名。homePkg() 在 system_server 里并不总是解析得出来（PMS 未就绪、
+     * 多桌面并存时解析返回 null），一失败「桌面 → 某应用」就会被当成普通跳转写进历史，
+     * 于是记录里全是「系统桌面 → XX」。静态表兜底，不依赖运行时解析。
+     */
+    private static final String[] LAUNCHER_PKGS = {
+            "com.miui.home", "com.android.launcher", "com.android.launcher3",
+            "com.android.launcher3u", "com.google.android.apps.nexuslauncher",
+            "com.huawei.android.launcher", "com.hihonor.android.launcher",
+            "com.oppo.launcher", "com.bbk.launcher2", "com.sec.android.app.launcher"
+    };
+
+    /** 包名是不是桌面。静态表命中即返回，不查 PMS。 */
+    public static boolean isLauncherPkg(String str) {
+        if (str == null) {
+            return false;
+        }
+        for (String str2 : LAUNCHER_PKGS) {
+            if (str2.equals(str)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 静态桌面包名表（界面侧过滤历史记录复用，避免只靠 PMS 查询） */
+    public static String[] launcherPackages() {
+        return LAUNCHER_PKGS;
+    }
+
+    /** 静态表 + 运行时解析，两条路任意一条命中就算桌面 */
+    private static boolean isLauncher(String str, int i) {
+        if (str == null) {
+            return false;
+        }
+        if (isLauncherPkg(str)) {
+            return true;
+        }
+        String strHome = homePkg(i);
+        return strHome != null && strHome.equals(str);
+    }
+
+    private static String homePkg(int i) {
+        String str = homePkg;
+        if (str != null) {
+            return str;
+        }
+        long jCurrentTimeMillis = System.currentTimeMillis();
+        // 解析不出桌面（包可见性 / PM 还没起来）时不要每次跳转都重来一遍，
+        // 那是一次遍历所有 launcher 的解析，慢得很。
+        if (jCurrentTimeMillis - homeTryMs < 300000L) {
+            return null;
+        }
+        homeTryMs = jCurrentTimeMillis;
+        try {
+            String strResolve = PkgCache.resolve(new Intent("android.intent.action.MAIN").addCategory("android.intent.category.HOME"), i);
+            homePkg = strResolve;
+            return strResolve;
+        } catch (Throwable unused) {
+            return null;
+        }
+    }
+
+    /** 目标 Activity 全类名；隐式 Intent 返回 null */
+    public static String activityOf(Intent intent) {
+        try {
+            ComponentName componentName = intent.getComponent();
+            if (componentName != null) {
+                return Rules.normalizeAct(componentName.getPackageName(), componentName.getClassName());
+            }
+        } catch (Throwable unused) {
+        }
+        return null;
+    }
+
+    /** 显式优先，拿不到就交给系统解析一次（结果有缓存），只给「记日志 / 弹窗」这类低频路径用 */
+    public static String activityOfResolved(Intent intent) {
+        String str = activityOf(intent);
+        if (str == null) {
+            try {
+                str = PkgCache.resolveAct(intent);
+            } catch (Throwable unused) {
+            }
+        }
+        return str;
+    }
+
+    public static String hostOf(Intent intent) {
+        try {
+            return HostKey.of(intent.getDataString());
+        } catch (Throwable unused) {
+            return null;
+        }
+    }
+
+    private static void rememberPay(String str, String str2, long j) {
+        try {
+            Map<String, Long> map = PAY_JUMPS;
+            if (map.size() > 64) {
+                map.clear();
+            }
+            map.put(str + "|" + str2, Long.valueOf(j));
+        } catch (Throwable unused) {
+        }
+    }
+}

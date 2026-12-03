@@ -1,0 +1,6 @@
+{
+  "versionCode": 10800,
+  "versionName": "1.8.0",
+  "url": "https://gitee.com/leyulvmax/appjump/releases",
+  "note": "横屏弹窗重做；熔断不再误判正常重启；versionCode 修复"
+}

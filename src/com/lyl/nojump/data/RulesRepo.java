@@ -1,0 +1,416 @@
+package com.lyl.nojump.data;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.util.Log;
+import com.lyl.nojump.core.Engine;
+import com.lyl.nojump.core.HostKey;
+import com.lyl.nojump.core.K;
+import com.lyl.nojump.core.Rules;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Set;
+
+/* JADX INFO: loaded from: classes.dex */
+public final class RulesRepo {
+    private static final String FILE_NAME = "rules.json";
+    private static final String KEY_JSON = "rules_json";
+    private static final String PREFS = "appjump";
+    /** 桌面/系统进程包名，用于过滤历史记录里的噪声条目 */
+    private static volatile Set<String> SHELLS;
+
+    private RulesRepo() {
+    }
+
+    public static void addRule(Context context, String str, String str2, String str3, boolean z) {
+        addRule(context, str, str2, str3, "*", z);
+    }
+
+    /** act = 目标 Activity 全类名；"*" 表示整个应用 */
+    public static void addRule(Context context, String str, String str2, String str3, String str4, boolean z) {
+        String str5 = (str4 == null || str4.isEmpty()) ? "*" : str4;
+        Rules rulesLoad = load(context);
+        Iterator<Rules.Rule> it = rulesLoad.rules.iterator();
+        while (it.hasNext()) {
+            Rules.Rule next = it.next();
+            if (next.src.equals(str) && next.dst.equals(str2) && next.host.equals(str3) && next.act.equals(str5)) {
+                it.remove();
+            }
+        }
+        rulesLoad.rules.add(0, new Rules.Rule(str, str2, str3, str5, z));
+        saveMirror(context, rulesLoad);
+        Intent intentOp = op(K.OP_ADD_RULE, context);
+        intentOp.putExtra(K.EXTRA_OP_SRC, str);
+        intentOp.putExtra(K.EXTRA_OP_DST, str2);
+        intentOp.putExtra(K.EXTRA_OP_HOST, str3);
+        intentOp.putExtra(K.EXTRA_OP_ACT, str5);
+        intentOp.putExtra(K.EXTRA_OP_ALLOW, z);
+        send(context, intentOp);
+    }
+
+    public static void clearLog(Context context) {
+        // 本地镜像一起清：系统侧删掉之后，界面读的是本地那份，
+        // 不同步清掉的话点了「清空」记录还在，看着就像没生效。
+        saveLog(context, "");
+        send(context, op(K.OP_CLEAR_LOG, context));
+    }
+
+    /** 名单：mode = "caller"（这个应用发起跳转不问） / "target"（打开这个应用不问） / "deny"（这个应用不许跳转） */
+    public static void setAllow(Context context, String str, boolean z, String str2) {
+        Rules rulesLoad = load(context);
+        List<String> list = "target".equals(str2) ? rulesLoad.allowTargetPackages
+                : ("deny".equals(str2) ? rulesLoad.denyCallerPackages : rulesLoad.allowCallerPackages);
+        list.remove(str);
+        if (z) {
+            list.add(str);
+            // 同一应用不能既在黑名单又在白名单：后设的那个赢
+            if ("deny".equals(str2)) {
+                rulesLoad.allowCallerPackages.remove(str);
+            } else if ("caller".equals(str2)) {
+                rulesLoad.denyCallerPackages.remove(str);
+            }
+        }
+        saveMirror(context, rulesLoad);
+        Intent intentOp = op(K.OP_SET_ALLOW, context);
+        intentOp.putExtra(K.EXTRA_OP_SRC, str);
+        intentOp.putExtra(K.EXTRA_OP_ALLOW, z);
+        intentOp.putExtra(K.EXTRA_OP_ALLOW_MODE, str2);
+        send(context, intentOp);
+    }
+
+    public static void delRule(Context context, Rules.Rule rule) {
+        Rules rulesLoad = load(context);
+        String str = rule.act == null ? "*" : rule.act;
+        Iterator<Rules.Rule> it = rulesLoad.rules.iterator();
+        while (it.hasNext()) {
+            Rules.Rule next = it.next();
+            if (next.src.equals(rule.src) && next.dst.equals(rule.dst) && next.host.equals(rule.host) && next.act.equals(str)) {
+                it.remove();
+                break;
+            }
+        }
+        saveMirror(context, rulesLoad);
+        Intent intentOp = op(K.OP_DEL_RULE, context);
+        intentOp.putExtra(K.EXTRA_OP_SRC, rule.src);
+        intentOp.putExtra(K.EXTRA_OP_DST, rule.dst);
+        intentOp.putExtra(K.EXTRA_OP_HOST, rule.host);
+        intentOp.putExtra(K.EXTRA_OP_ACT, str);
+        send(context, intentOp);
+    }
+
+    public static Rules load(Context context) {
+        String local = readLocal(context);
+        if (local == null || !local.startsWith("{")) {
+            local = prefs(context).getString(KEY_JSON, null);
+        }
+        return (local == null || !local.startsWith("{")) ? Rules.defaults() : Rules.fromJson(local);
+    }
+
+    private static Intent op(String str, Context context) {
+        Intent intent = new Intent(K.ACTION_RULE);
+        intent.setPackage(K.OWN);
+        intent.setClassName(K.OWN, K.BRIDGE);
+        intent.putExtra(K.EXTRA_OP, str);
+        intent.addFlags(268500992);
+        return intent;
+    }
+
+    private static String[] parse(String str) {
+        String[] strArr = new String[8];
+        strArr[0] = str(str, "t");
+        strArr[1] = str(str, "caller");
+        strArr[2] = str(str, "target");
+        strArr[4] = str(str, "decision");
+        strArr[5] = str(str, "reason");
+        strArr[7] = str(str, "comp");
+        String str2 = str(str, "data");
+        strArr[6] = str2;
+        String strOf = HostKey.of(str2);
+        if (strOf == null) {
+            strOf = "";
+        }
+        strArr[3] = strOf;
+        return strArr;
+    }
+
+    private static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences(PREFS, 0);
+    }
+
+    private static String readLocal(Context context) {
+        try {
+            File file = new File(context.getFilesDir(), FILE_NAME);
+            if (!file.exists()) {
+                return null;
+            }
+            InputStreamReader inputStreamReader = new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8);
+            try {
+                StringBuilder sb = new StringBuilder(8192);
+                char[] cArr = new char[8192];
+                while (true) {
+                    int i = inputStreamReader.read(cArr);
+                    if (i <= 0) {
+                        break;
+                    }
+                    sb.append(cArr, 0, i);
+                }
+                String string = sb.toString();
+                inputStreamReader.close();
+                return string;
+            } catch (Throwable th) {
+                try {
+                    inputStreamReader.close();
+                } catch (Throwable th2) {
+                    th.addSuppressed(th2);
+                }
+                throw th;
+            }
+        } catch (Throwable unused) {
+            return null;
+        }
+    }
+
+    public static void saveLog(Context context, String str) {
+        if (str == null) {
+            return;
+        }
+        try {
+            FileOutputStream fileOutputStream = new FileOutputStream(new File(context.getFilesDir(), "log.jsonl"), false);
+            try {
+                fileOutputStream.write(str.getBytes(StandardCharsets.UTF_8));
+                fileOutputStream.flush();
+                fileOutputStream.getFD().sync();
+                fileOutputStream.close();
+            } catch (Throwable th) {
+                try {
+                    fileOutputStream.close();
+                } catch (Throwable th2) {
+                    th.addSuppressed(th2);
+                }
+                throw th;
+            }
+        } catch (Throwable unused) {
+        }
+    }
+
+    private static void saveMirror(Context context, Rules rules) {
+        writeLocal(context, rules.toJson());
+    }
+
+    public static void saveSnapshot(Context context, String str) {
+        writeLocal(context, str);
+    }
+
+    private static void send(Context context, Intent intent) {
+        try {
+            context.startActivity(intent);
+        } catch (Throwable th) {
+            // 以前这里是完全静默的：规则只写进镜像、没送进系统侧，用户看到的现象
+            // 就是「明明点了记住，下次照样弹窗」。至少要留下痕迹。
+            Log.w(K.TAG, "规则指令发送失败（镜像已写，下次打开 App 会自动补）", th);
+        }
+    }
+
+    public static void setFlags(Context context, boolean z, boolean z2, boolean z3) {
+        Rules rulesLoad = load(context);
+        rulesLoad.enabled = z;
+        rulesLoad.logOnly = z2;
+        rulesLoad.keepLog = z3;
+        saveMirror(context, rulesLoad);
+        Intent intentOp = op(K.OP_SET_FLAGS, context);
+        intentOp.putExtra(K.EXTRA_OP_ENABLED, z);
+        intentOp.putExtra(K.EXTRA_OP_LOGONLY, z2);
+        intentOp.putExtra(K.EXTRA_OP_KEEP_LOG, z3);
+        send(context, intentOp);
+    }
+
+    /** 只改「系统应用放行 / 支付免确认」，其它 flag 保持不动 */
+    public static void setAllowFlags(Context context, boolean z, boolean z2) {
+        Rules rulesLoad = load(context);
+        rulesLoad.allowSystemApps = z;
+        rulesLoad.allowPayment = z2;
+        saveMirror(context, rulesLoad);
+        Intent intentOp = op(K.OP_SET_FLAGS, context);
+        intentOp.putExtra(K.EXTRA_OP_ENABLED, rulesLoad.enabled);
+        intentOp.putExtra(K.EXTRA_OP_LOGONLY, rulesLoad.logOnly);
+        intentOp.putExtra(K.EXTRA_OP_KEEP_LOG, rulesLoad.keepLog);
+        intentOp.putExtra(K.EXTRA_OP_SYS, z);
+        intentOp.putExtra(K.EXTRA_OP_PAY, z2);
+        send(context, intentOp);
+    }
+
+    /** 只改「记录 extras」，其它 flag 保持不动 */
+    public static void setLogExtras(Context context, boolean z) {
+        Rules rulesLoad = load(context);
+        rulesLoad.logExtras = z;
+        saveMirror(context, rulesLoad);
+        Intent intentOp = op(K.OP_SET_FLAGS, context);
+        intentOp.putExtra(K.EXTRA_OP_ENABLED, rulesLoad.enabled);
+        intentOp.putExtra(K.EXTRA_OP_LOGONLY, rulesLoad.logOnly);
+        intentOp.putExtra(K.EXTRA_OP_KEEP_LOG, rulesLoad.keepLog);
+        intentOp.putExtra(K.EXTRA_OP_EXTRAS, z);
+        send(context, intentOp);
+    }
+
+    /** 只改「移除系统链式启动弹窗」，其它 flag 保持不动 */
+    public static void setBypassWakepath(Context context, boolean z) {
+        Rules rulesLoad = load(context);
+        rulesLoad.bypassWakepath = z;
+        saveMirror(context, rulesLoad);
+        Intent intentOp = op(K.OP_SET_FLAGS, context);
+        intentOp.putExtra(K.EXTRA_OP_ENABLED, rulesLoad.enabled);
+        intentOp.putExtra(K.EXTRA_OP_LOGONLY, rulesLoad.logOnly);
+        intentOp.putExtra(K.EXTRA_OP_KEEP_LOG, rulesLoad.keepLog);
+        intentOp.putExtra(K.EXTRA_OP_WAKEPATH, z);
+        send(context, intentOp);
+    }
+
+    private static String str(String str, String str2) {
+        int length;
+        int iIndexOf;
+        String str3 = "\"" + str2 + "\":\"";
+        int iIndexOf2 = str.indexOf(str3);
+        return (iIndexOf2 >= 0 && (iIndexOf = str.indexOf(34, (length = iIndexOf2 + str3.length()))) >= 0) ? str.substring(length, iIndexOf) : "";
+    }
+
+    /**
+     * 和系统侧对一次账。
+     *
+     * 顺带把 App 侧镜像的规则一起发过去：万一之前某次 op 被后台启动限制挡掉了，
+     * 规则只落在镜像里，这里会让系统侧把它补回来 —— 不然用户会觉得「明明点过记住，
+     * 下次还是弹窗」。
+     */
+    public static void sync(Context context) {
+        Intent intent = op(K.OP_SYNC, context);
+        try {
+            intent.putExtra(K.EXTRA_RULES, load(context).toJson());
+        } catch (Throwable th) {
+            Log.w(K.TAG, "sync 附带镜像失败", th);
+        }
+        send(context, intent);
+    }
+
+    public static List<String[]> tailLog(Context context, int i) {
+        ArrayList arrayList = new ArrayList();
+        String string = null;
+        try {
+            File file = new File(context.getFilesDir(), "log.jsonl");
+            if (file.exists()) {
+                InputStreamReader inputStreamReader = new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8);
+                try {
+                    StringBuilder sb = new StringBuilder(8192);
+                    char[] cArr = new char[8192];
+                    while (true) {
+                        int i2 = inputStreamReader.read(cArr);
+                        if (i2 <= 0) {
+                            break;
+                        }
+                        sb.append(cArr, 0, i2);
+                    }
+                    string = sb.toString();
+                    inputStreamReader.close();
+                } catch (Throwable th) {
+                    try {
+                        inputStreamReader.close();
+                    } catch (Throwable th2) {
+                        th.addSuppressed(th2);
+                    }
+                    throw th;
+                }
+            }
+        } catch (Throwable unused) {
+        }
+        if (string != null && !string.isEmpty()) {
+            Set<String> shells = shells(context);
+            String[] strArrSplit = string.split("\n");
+            for (int length = strArrSplit.length - 1; length >= 0 && arrayList.size() < i; length--) {
+                String strTrim = strArrSplit[length].trim();
+                if (strTrim.startsWith("{")) {
+                    String[] parsed = parse(strTrim);
+                    // 桌面/系统之间的条目一律不显示：发起方或目标任一头是桌面、安卓系统，
+                    // 都只是「系统把桌面拉到前台」这类用户操作，混在拦截记录里既没信息量，
+                    // 也会让人顺手拿它去建规则。
+                    if (shells.contains(parsed[1]) || shells.contains(parsed[2])) {
+                        continue;
+                    }
+                    // 来源为空的旧记录（界面显示成「系统 → XX」）：没有来源就无从判断，
+                    // 也建不出能命中的规则，一样不显示。
+                    if (parsed[1] == null || parsed[1].length() == 0) {
+                        continue;
+                    }
+                    // 旧记录里还留着「系统应用自动放行」那批，同样没有信息量
+                    if (parsed[5] != null && parsed[5].startsWith("system-app")) {
+                        continue;
+                    }
+                    arrayList.add(parsed);
+                }
+            }
+        }
+        return arrayList;
+    }
+
+    /** 桌面（HOME）与系统进程的包名集合，静态缓存一次 */
+    private static Set<String> shells(Context context) {
+        Set<String> cached = SHELLS;
+        if (cached != null) {
+            return cached;
+        }
+        HashSet<String> result = new HashSet<String>();
+        // 系统进程：android（uid 1000）、shell、系统界面
+        result.add("android");
+        result.add("com.android.shell");
+        result.add("com.android.systemui");
+        // 桌面：静态表先垫上，PMS 查不到（或只能查到当前这一套桌面）时也不会漏
+        for (String str : Engine.launcherPackages()) {
+            result.add(str);
+        }
+        try {
+            android.content.pm.PackageManager pm = context.getPackageManager();
+            android.content.Intent home = new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                    .addCategory(android.content.Intent.CATEGORY_HOME);
+            List<android.content.pm.ResolveInfo> list = pm.queryIntentActivities(home, 0);
+            if (list != null) {
+                for (android.content.pm.ResolveInfo resolveInfo : list) {
+                    if (resolveInfo != null && resolveInfo.activityInfo != null) {
+                        result.add(resolveInfo.activityInfo.packageName);
+                    }
+                }
+            }
+        } catch (Throwable unused) {
+        }
+        SHELLS = result;
+        return result;
+    }
+
+    private static void writeLocal(Context context, String str) {
+        if (str == null || !str.startsWith("{")) {
+            return;
+        }
+        try {
+            FileOutputStream fileOutputStream = new FileOutputStream(new File(context.getFilesDir(), FILE_NAME), false);
+            try {
+                fileOutputStream.write(str.getBytes(StandardCharsets.UTF_8));
+                fileOutputStream.flush();
+                fileOutputStream.getFD().sync();
+                fileOutputStream.close();
+            } catch (Throwable th) {
+                try {
+                    fileOutputStream.close();
+                } catch (Throwable th2) {
+                    th.addSuppressed(th2);
+                }
+                throw th;
+            }
+        } catch (Throwable unused) {
+        }
+        prefs(context).edit().putString(KEY_JSON, str).commit();
+    }
+}

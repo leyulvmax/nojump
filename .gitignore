@@ -1,0 +1,6 @@
+build/
+*.idsig
+*.apk.idsig
+.idea/
+local.properties
+tmp/
