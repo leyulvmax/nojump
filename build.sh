@@ -131,7 +131,7 @@ echo "[4/4] align + sign"
   --ks "$KEYSTORE" \
   --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey \
   --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
-  --out "$HERE/appjump-${VER_NEW}.apk" "$OUT/aligned.apk"
+  --out "$HERE/nojump-${VER_NEW}.apk" "$OUT/aligned.apk"
 
-"$APKSIGNER" verify --print-certs "$HERE/appjump-${VER_NEW}.apk" | head -3
-ls -lh "$HERE/appjump-${VER_NEW}.apk"
+"$APKSIGNER" verify --print-certs "$HERE/nojump-${VER_NEW}.apk" | head -3
+ls -lh "$HERE/nojump-${VER_NEW}.apk"

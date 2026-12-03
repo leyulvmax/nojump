@@ -14,7 +14,7 @@
 
 | 版本 | 说明 | 下载 |
 |---|---|---|
-| **v1.8.0** | 最新版 | [appjump-1.8.0.apk](https://gitee.com/leyulvmax/appjump/raw/master/appjump-1.8.0.apk) |
+| **v1.8.0** | 最新版 | [nojump-1.8.0.apk](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.0.apk) |
 | 历史版本 | 全部发行包 | [Releases](https://gitee.com/leyulvmax/appjump/releases) |
 
 安装前请确认已装 LSPosed（Magisk / KernelSU + Zygisk）。装完在 LSPosed 里启用模块、作用域勾选**系统框架**，然后重启手机。之后不需要再打开它。
