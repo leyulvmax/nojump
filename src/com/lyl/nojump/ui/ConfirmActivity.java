@@ -705,6 +705,9 @@ public class ConfirmActivity extends Activity {
     @Override
     protected void onCreate(Bundle bundle) {
         super.onCreate(bundle);
+        // 确认框跑在独立任务里，关掉之后主界面会 onResume。那一下不是「打开 App」，
+        // 别拿更新卡片糊上来 —— 打个标记让主界面跳过这次自检。
+        MainActivity.suppressNextResume = true;
         try {
             Intent intent = getIntent();
             this.token = safe(intent.getStringExtra(K.EXTRA_TOKEN));

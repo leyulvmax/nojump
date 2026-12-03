@@ -102,8 +102,17 @@ public class MainActivity extends Activity {
     /** 关于页「检查更新」的副标题，检查结果回来后就地改，不整页重建 */
     private TextView updateSub;
     private boolean updateBusy;
-    /** 本次进程里已经弹过更新卡片：从别的应用切回来时不要再弹一次 */
+    /** 本次打开已经弹过更新卡片：缓存先弹一次、联网回来又查到同一个版本时不要再弹 */
     private boolean updatePrompted;
+    /** 上一次是真正离开了 App（onStop），不是被确认框盖了一下 */
+    private boolean leftApp;
+    /**
+     * 下一次回到前台不要弹更新卡片。
+     *
+     * 这些场景都算「用户没打算打开 App，只是回来」：确认框关掉、跳浏览器看发行页、
+     * 系统文件选择器选完文件。少了这个标记，每次点完确认框都会糊一张更新卡片上来。
+     */
+    static boolean suppressNextResume;
 
     /** 名单弹层里的临时勾选，点「保存」才提交 */
     private final Set<String> pending = new HashSet<String>();
@@ -238,6 +247,8 @@ public class MainActivity extends Activity {
 
     private boolean openUrl(String str) {
         try {
+            // 去浏览器看一眼发行页，回来别再拿更新卡片糊人
+            suppressNextResume = true;
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(str)));
             return true;
         } catch (Throwable unused) {
@@ -299,10 +310,14 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** 冷启动自检：先用上次的结果判断（不等网络），再按节流真的查一次；没配地址或没网都不打扰 */
+    /**
+     * 打开 App 就自检：先用上次缓存的结果立刻弹卡片（不等网络），再联网确认一遍。
+     * 弹不弹只看「有没有比当前新的版本」，不记「这个版本问过没有」—— 每次打开都问。
+     */
     private void autoCheckUpdate() {
+        this.updatePrompted = false;
         promptCachedUpdate();
-        UpdateChecker.maybeAutoCheck(this, new UpdateChecker.Callback() {
+        UpdateChecker.checkOnOpen(this, new UpdateChecker.Callback() {
             @Override
             public void onResult(final UpdateChecker.Result result) {
                 runOnUiThread(new Runnable() {
@@ -333,14 +348,14 @@ public class MainActivity extends Activity {
     /**
      * 发现新版后弹出的卡片。
      *
-     * 同一个版本只问一次：点「稍后」也会记下来。更新提示该到位，但不该每次开 App 都拦一道。
+     * 每次打开 App 都会问一次（点「稍后」不记账）；同一次打开里只问一次，
+     * 免得缓存弹一张、联网回来又弹一张。
      */
     private void promptUpdate(final int code, String name, String note, final String url) {
-        if (this.updatePrompted || isFinishing() || !UpdateChecker.shouldPrompt(this, code)) {
+        if (this.updatePrompted || isFinishing()) {
             return;
         }
         this.updatePrompted = true;
-        UpdateChecker.markPrompted(this, code);
         String version = name == null || name.isEmpty() ? String.valueOf(code) : name;
 
         LinearLayout column = UiKit.column(this);
@@ -683,6 +698,7 @@ public class MainActivity extends Activity {
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("application/json");
             intent.putExtra(Intent.EXTRA_TITLE, RuleFile.fileName());
+            suppressNextResume = true;
             startActivityForResult(intent, REQ_EXPORT);
         } catch (Throwable th) {
             toast("没有可用的文件选择器");
@@ -695,6 +711,7 @@ public class MainActivity extends Activity {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("*/*");
+            suppressNextResume = true;
             startActivityForResult(intent, REQ_IMPORT);
         } catch (Throwable th) {
             toast("没有可用的文件选择器");
@@ -1080,6 +1097,7 @@ public class MainActivity extends Activity {
             return;
         }
         try {
+            suppressNextResume = true;
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(str)));
         } catch (Throwable th) {
             toast("打不开链接：" + th.getMessage());
@@ -1762,16 +1780,35 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        // 一天一次，失败静默；放在 firstResume 之前，第一次打开就顺手查一遍
-        autoCheckUpdate();
+        boolean skipPrompt = suppressNextResume;
+        suppressNextResume = false;
+        boolean reopened = this.leftApp;
+        this.leftApp = false;
         if (!this.firstResume) {
+            // 冷启动 / 新建实例：这次就是「打开软件」
             this.firstResume = true;
+            autoCheckUpdate();
             return;
         }
         // 从后台回来（确认框点完、或者去别的应用转了一圈）就补一次。
         // 以前只有 onCreate 会同步，进程一直活着时界面停在打开那一刻的数据，
         // 非得「停止应用再打开」才更新 —— 就是那个现象。
         pullNow();
+        // 真正离开过 App 再回来（桌面点图标、从任务列表切回）就算一次「打开」；
+        // 只是被确认框 / 文件选择器 / 浏览器盖了一下就不算。
+        if (reopened && !skipPrompt) {
+            autoCheckUpdate();
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // 被确认框盖住也会 onStop（它跑在独立任务里），所以这只是「可能离开」，
+        // 到底弹不弹还要看 suppressNextResume。
+        if (!isFinishing()) {
+            this.leftApp = true;
+        }
     }
 
     /** 后台对一次账，有变化才重画；滚动位置保持不变，别把人甩回列表顶部 */

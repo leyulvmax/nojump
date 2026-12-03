@@ -35,17 +35,13 @@ public final class UpdateChecker {
     private static final String K_NAME = "latest_name";
     private static final String K_URL = "latest_url";
     private static final String K_NOTE = "latest_note";
-    /** 已经弹过卡片的版本号：同一个版本只问一次，免得每次开 App 都拦一道 */
-    private static final String K_PROMPTED = "prompted_code";
 
     /**
-     * 自动检查的间隔。
-     *
-     * 以前是一天：用户开着 App 也很难碰到一次更新。现在改成 30 分钟，
-     * 每次冷启动都会走一次判定（真联网请求仍然受这个间隔限制，不会每次开屏都打网络）。
-     * 手动点「检查更新」不受限。
+     * 清单只有几百字节，所以不做时间节流：每次打开 App 都查一次。
+     * 结果要么进缓存，要么就是一次 1 KB 的 GET；同一时刻只允许一个请求在飞（见 running），
+     * 反复切前后台也不会堆出一串请求。
      */
-    private static final long AUTO_INTERVAL_MS = 30L * 60 * 1000;
+
     /** 清单不可能这么大，超过就当服务器返回了别的东西 */
     private static final int MAX_BYTES = 64 * 1024;
 
@@ -146,35 +142,11 @@ public final class UpdateChecker {
     }
 
     /**
-     * 这个版本还要不要弹卡片问一句。
-     * 只跟「上次弹过的版本号」比：弹过的版本不再提，出了更新的版本又会重新问。
+     * 每次打开 App 都查一次。不做时间节流，也不记「问过没有」——
+     * 弹不弹由调用方决定，这里只管把最新结果拿回来。
      */
-    public static boolean shouldPrompt(Context ctx, int code) {
-        if (code <= 0) {
-            return false;
-        }
-        try {
-            return sp(ctx).getInt(K_PROMPTED, 0) != code;
-        } catch (Throwable unused) {
-            return false;
-        }
-    }
-
-    /** 记下「这个版本已经问过了」，点「稍后」和点「立即更新」都要记，避免反复打扰 */
-    public static void markPrompted(Context ctx, int code) {
-        try {
-            sp(ctx).edit().putInt(K_PROMPTED, code).apply();
-        } catch (Throwable unused) {
-        }
-    }
-
-    /** 距上次检查超过一天才发请求；返回 true 表示这次真的去查了 */
-    public static boolean maybeAutoCheck(Context ctx, Callback cb) {
-        if (System.currentTimeMillis() - lastChecked(ctx) < AUTO_INTERVAL_MS) {
-            return false;
-        }
+    public static void checkOnOpen(Context ctx, Callback cb) {
         check(ctx, cb);
-        return true;
     }
 
     public static void check(final Context ctx, final Callback cb) {
