@@ -102,6 +102,8 @@ public class MainActivity extends Activity {
     /** 关于页「检查更新」的副标题，检查结果回来后就地改，不整页重建 */
     private TextView updateSub;
     private boolean updateBusy;
+    /** 本次进程里已经弹过更新卡片：从别的应用切回来时不要再弹一次 */
+    private boolean updatePrompted;
 
     /** 名单弹层里的临时勾选，点「保存」才提交 */
     private final Set<String> pending = new HashSet<String>();
@@ -297,22 +299,102 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** 一天最多查一次；没配地址或没网都不打扰 */
+    /** 冷启动自检：先用上次的结果判断（不等网络），再按节流真的查一次；没配地址或没网都不打扰 */
     private void autoCheckUpdate() {
+        promptCachedUpdate();
         UpdateChecker.maybeAutoCheck(this, new UpdateChecker.Callback() {
             @Override
-            public void onResult(UpdateChecker.Result result) {
-                if (!result.ok) {
-                    return;
-                }
+            public void onResult(final UpdateChecker.Result result) {
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
+                        if (!result.ok) {
+                            return;
+                        }
                         setUpdateSub(updateSubtitle());
+                        if (result.hasUpdate) {
+                            promptUpdate(result.latestCode, result.latestName, result.note, result.url);
+                        }
                     }
                 });
             }
         });
+    }
+
+    /** 上一次查到的结果里已经有新版：打开就直接问，不必等这次请求回来 */
+    private void promptCachedUpdate() {
+        if (!UpdateChecker.hasCachedUpdate(this)) {
+            return;
+        }
+        promptUpdate(UpdateChecker.cachedLatestCode(this), UpdateChecker.cachedLatestName(this),
+                UpdateChecker.cachedNote(this), UpdateChecker.cachedUrl(this));
+    }
+
+    /**
+     * 发现新版后弹出的卡片。
+     *
+     * 同一个版本只问一次：点「稍后」也会记下来。更新提示该到位，但不该每次开 App 都拦一道。
+     */
+    private void promptUpdate(final int code, String name, String note, final String url) {
+        if (this.updatePrompted || isFinishing() || !UpdateChecker.shouldPrompt(this, code)) {
+            return;
+        }
+        this.updatePrompted = true;
+        UpdateChecker.markPrompted(this, code);
+        String version = name == null || name.isEmpty() ? String.valueOf(code) : name;
+
+        LinearLayout column = UiKit.column(this);
+        LinearLayout.LayoutParams boxParams = new LinearLayout.LayoutParams(-1, -2);
+        boxParams.leftMargin = UiKit.dp(this, 18.0f);
+        boxParams.rightMargin = UiKit.dp(this, 18.0f);
+        column.addView(updateNoteCard(note), boxParams);
+
+        Sheet sheet = Sheet.make(this, "发现新版本 v" + version,
+                "当前 v" + versionName() + " · 覆盖安装即可，规则和名单都不会丢");
+        sheet.content(column);
+        sheet.buttons("稍后", null, "立即更新", new Runnable() {
+            @Override
+            public void run() {
+                if (!openUrl(url)) {
+                    toast("打不开下载页，可在关于页手动检查");
+                }
+            }
+        });
+        sheet.cancelable(true);
+        try {
+            sheet.show();
+        } catch (Throwable unused) {
+            // 页面已经销毁 / 窗口 token 失效（比如正好在切后台）：更新提示失败就算了，不值得崩
+        }
+    }
+
+    /** update.json 的 note 是「；」分隔的一行，拆成条目比一整段好读 */
+    private LinearLayout updateNoteCard(String note) {
+        LinearLayout card = cardBox();
+        boolean empty = true;
+        if (note != null) {
+            for (String raw : note.split("[;；]")) {
+                String line = raw.trim();
+                if (line.isEmpty()) {
+                    continue;
+                }
+                if (!empty) {
+                    card.addView(UiKit.divider(this, 18.0f));
+                }
+                TextView text = UiKit.text(this, line, 12.5f, UiKit.INK2, false);
+                text.setPadding(UiKit.dp(this, 16.0f), UiKit.dp(this, 12.0f),
+                        UiKit.dp(this, 16.0f), UiKit.dp(this, 12.0f));
+                card.addView(text);
+                empty = false;
+            }
+        }
+        if (empty) {
+            TextView text = UiKit.text(this, "更新内容见发行页", 12.5f, UiKit.INK3, false);
+            text.setPadding(UiKit.dp(this, 16.0f), UiKit.dp(this, 12.0f),
+                    UiKit.dp(this, 16.0f), UiKit.dp(this, 12.0f));
+            card.addView(text);
+        }
+        return card;
     }
 
     private View hintCard(String str) {
