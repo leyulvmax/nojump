@@ -311,12 +311,12 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * 打开 App 就自检：先用上次缓存的结果立刻弹卡片（不等网络），再联网确认一遍。
-     * 弹不弹只看「有没有比当前新的版本」，不记「这个版本问过没有」—— 每次打开都问。
+     * 打开 App 就自检：联网查一次，有新版本就弹卡片。
+     * 不拿「上次查到的结果」提前弹 —— 缓存可能是升级前的旧结论，
+     * 先糊一张 1.8.2 出来、联网又发现其实已经是最新，反而更怪。请求本身不到 1 KB。
      */
     private void autoCheckUpdate() {
         this.updatePrompted = false;
-        promptCachedUpdate();
         UpdateChecker.checkOnOpen(this, new UpdateChecker.Callback() {
             @Override
             public void onResult(final UpdateChecker.Result result) {
@@ -334,15 +334,6 @@ public class MainActivity extends Activity {
                 });
             }
         });
-    }
-
-    /** 上一次查到的结果里已经有新版：打开就直接问，不必等这次请求回来 */
-    private void promptCachedUpdate() {
-        if (!UpdateChecker.hasCachedUpdate(this)) {
-            return;
-        }
-        promptUpdate(UpdateChecker.cachedLatestCode(this), UpdateChecker.cachedLatestName(this),
-                UpdateChecker.cachedNote(this), UpdateChecker.cachedUrl(this));
     }
 
     /**
