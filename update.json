@@ -2,6 +2,6 @@
   "versionCode": 10802,
   "versionName": "1.8.2",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://gitee.com/leyulvmax/appjump/releases",
+  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.2.apk",
   "note": "修复：装包跳转经确认后目标应用读不到文件；更新检查默认先走 GitHub，连不上自动切备用源"
 }

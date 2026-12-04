@@ -14,11 +14,11 @@
 
 | 版本 | 说明 | 下载 |
 |---|---|---|
-| **v1.8.2** | 最新版 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [Gitee 备用](https://gitee.com/leyulvmax/appjump/releases) |
+| **v1.8.2** | 最新版 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [Gitee 直链](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.2.apk) |
 | v1.8.1 | 规则导入导出 | [nojump-1.8.1.apk](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.1.apk) |
 | v1.8.0 | 首版 | [nojump-1.8.0.apk](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.0.apk) |
 
-主仓库在 GitHub（[leyulvmax/nojump](https://github.com/leyulvmax/nojump)），Gitee 是镜像 —— 国内直连 GitHub 慢或打不开时走 Gitee，两边发的是同一个包。
+主仓库在 GitHub（[leyulvmax/nojump](https://github.com/leyulvmax/nojump)），后续版本只在 GitHub 发布；Gitee 仓库归档到 **v1.8.2** 为止，之后不再更新。
 
 安装前请确认已装 LSPosed（Magisk / KernelSU + Zygisk）。装完在 LSPosed 里启用模块、作用域勾选**系统框架**，然后重启手机。之后不需要再打开它。
 
@@ -139,16 +139,18 @@ bash build.sh
 
 1. 改代码 → `build.sh` 把 `VER_NEW` 提到新版本 → 打包
 2. `update.json` 的 `versionCode` / `versionName` / `note` 同步成新版本
-3. 新 APK 与 `src/` 同步进本仓库，`git add -A && git commit && git push origin master && git push github main`
-4. **确认两个远端都已经是刚才那次提交**，再建发行版：标签填 `v<版本>`、目标分支选 `master`（标签会打在 master 当前 HEAD 上）、附件传 `nojump-<版本>.apk`、不勾「预发布」。GitHub 与 Gitee 各建一个同名发行版
-5. 发行版建好后不要再往 master 推功能提交 —— 标签是固定的，之后的提交不会进源码包
+3. 新 APK 与 `src/` 同步进仓库，`git add -A && git commit && git push github main`
+4. **确认 GitHub 已经是刚才那次提交**，再建发行版（Releases）：标签填 `v<版本>`、目标分支选 `main`、附件传 `nojump-<版本>.apk`、不勾「预发布」
+5. 发行版建好后不要再往里推功能提交 —— 标签是固定的，之后的提交不会进源码包
+
+> 从 v1.8.2 起只发 GitHub，Gitee 仓库停在 1.8.2 不再更新。想给国内用户留一条能连上的更新链路，靠的是下面 `jsDelivr` 那条镜像，不用再手动同步 Gitee。
 
 标签名不能复用（已发布过会提示「该标签已经存在发行版」），删标签会连带删掉发行版和附件。想更明确地控制标签指向，也可以先打标签再建发行版：
 
 ```bash
 git checkout master && git pull
 git tag -a v1.8.2 -m "v1.8.2"
-git push origin v1.8.2
+git push github v1.8.2
 ```
 
 ---
@@ -162,12 +164,12 @@ git push origin v1.8.2
   "versionCode": 10802,
   "versionName": "1.8.2",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://gitee.com/leyulvmax/appjump/releases",
+  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.2.apk",
   "note": "本次改了什么"
 }
 ```
 
-发新版时把 `versionCode` / `versionName` 改掉、把 `url` 指向新的发行页，提交即可。
+发新版时把 `versionCode` / `versionName` / `note` 改掉、把 `url` 指向新的发行页，提交并推到 GitHub 即可。
 
 App 端按顺序试这三个地址，谁先回来用谁（国内直连 GitHub 经常不通，所以 GitHub 之后跟了 jsDelivr 和 Gitee 两条备用）：
 
@@ -177,7 +179,9 @@ https://cdn.jsdelivr.net/gh/leyulvmax/nojump@main/update.json
 https://gitee.com/leyulvmax/appjump/raw/master/update.json
 ```
 
-`versionCode` 比当前安装的大才会提示更新。`urlAlt` 是备用下载页，弹窗里会多出一行「GitHub 打不开？走备用下载页」。三个源的 `update.json` 要保持一致，否则先命中的那个说了算。
+`versionCode` 比当前安装的大才会提示更新。`urlAlt` 是备用下载地址（可以直接给 APK 直链），弹窗里会多出一行「GitHub 打不开？走备用下载页」。
+
+jsDelivr 镜像的是 GitHub 仓库内容，不用手动同步；Gitee 那份停在 1.8.2，只当最后一道兜底 —— 它永远不会再报「有新版本」，不会造成误提示。
 
 ---
 
