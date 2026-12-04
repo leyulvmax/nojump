@@ -296,7 +296,7 @@ public class ConfirmActivity extends Activity {
         // 反而让用户以为点过记住。这种跳转只做一次性询问。
         boolean ruleable = this.targetPkg != null && this.targetPkg.length() > 0;
         if (ruleable) {
-            this.rememberBox = checkRow("以后都允许", "这个跳转以后不再询问");
+            this.rememberBox = checkRow("以后允许该应用跳转至此应用", "这个跳转以后不再询问");
             // 具体页面：只有 Intent 指了明确的 Activity 才谈得上「只拦这一页」
             if (this.act != null && this.act.length() > 0) {
                 this.pageOnlyBox = checkRow("只对这个页面生效", "该应用的其他跳转照旧询问");
@@ -309,7 +309,7 @@ public class ConfirmActivity extends Activity {
         }
         if (ruleable) {
             // 拒绝放最后：四个选项里只有它是「勾了就拦掉」，离确定键远一点，免得误触
-            this.denyBox = checkRow("以后都拒绝", "勾上后这一次也直接拦掉，不再询问");
+            this.denyBox = checkRow("以后禁止该应用跳转至此应用", "勾上后这一次也直接拦掉，不再询问");
         }
         TextView textViewHint = UiKit.text(this, this.allowAllBox != null
                 ? "都不勾 = 只对这一次生效"
@@ -526,13 +526,13 @@ public class ConfirmActivity extends Activity {
         finish();
     }
 
-    /** 「确定」：只有勾了「以后都允许」（或只对页面）才放行 */
+    /** 「确定」：只有勾了「以后允许该应用跳转至此应用」（或只对页面）才放行 */
     private void doConfirm() {
         if (this.leaving) {
             return;
         }
         if (denyChecked()) {
-            // 勾了「以后都拒绝」：这一次也不放行 —— 勾选本身就是拒绝的意思，
+            // 勾了「以后禁止该应用跳转至此应用」：这一次也不放行 —— 勾选本身就是拒绝的意思，
             // 记下规则并直接结束，不再走 bridge 重放。
             addRule(false);
             toast("已拦截，以后这个跳转也不再询问");
