@@ -273,8 +273,48 @@ public final class RulesRepo {
         send(context, intentOp);
     }
 
-    private static String str(String str, String str2) {
-        int length;
+    /**
+     * 整组启用 / 停用某批导入的规则。
+     *
+     * 只动停用表，不碰规则本身 —— 停用只是判定时跳过，重新打开就恢复，
+     * 所以用户可以放心地整组关掉试，不用怕规则丢了。
+     */
+    public static void setGroupEnabled(Context context, String strGroup, boolean z) {
+        if (strGroup == null || strGroup.isEmpty()) {
+            return;
+        }
+        Rules rulesLoad = load(context);
+        rulesLoad.disabledGroups.remove(strGroup);
+        if (!z) {
+            rulesLoad.disabledGroups.add(strGroup);
+        }
+        saveMirror(context, rulesLoad);
+        sync(context);
+    }
+
+    /**
+     * 给整组规则改名。规则内容一条都不动，只把 group 换掉；
+     * 停用表里的旧组名要跟着挪，否则改完这组会当成「新组」重新生效。
+     */
+    public static void renameGroup(Context context, String strOld, String strNew) {
+        if (strOld == null || strOld.isEmpty() || strNew == null || strNew.isEmpty()
+                || strOld.equals(strNew)) {
+            return;
+        }
+        Rules rulesLoad = load(context);
+        for (Rules.Rule rule : rulesLoad.rules) {
+            if (strOld.equals(rule.group)) {
+                rule.group = strNew;
+            }
+        }
+        if (rulesLoad.disabledGroups.remove(strOld)) {
+            rulesLoad.disabledGroups.add(strNew);
+        }
+        saveMirror(context, rulesLoad);
+        sync(context);
+    }
+
+    private static String str(String str, String str2) {        int length;
         int iIndexOf;
         String str3 = "\"" + str2 + "\":\"";
         int iIndexOf2 = str.indexOf(str3);

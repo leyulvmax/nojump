@@ -152,19 +152,25 @@ public final class RuleOps {
             Rules rulesMirror = Rules.fromJson(str);
             Rules rulesCurrent = loadFresh();
             int iAdded = 0;
+            int iRenamed = 0;
             for (Rules.Rule rule : rulesMirror.rules) {
-                boolean zFound = false;
+                Rules.Rule ruleHit = null;
                 for (Rules.Rule rule2 : rulesCurrent.rules) {
                     if (rule2.src.equals(rule.src) && rule2.dst.equals(rule.dst)
                             && rule2.host.equals(rule.host) && rule2.act.equals(rule.act)
                             && rule2.allow == rule.allow) {
-                        zFound = true;
+                        ruleHit = rule2;
                         break;
                     }
                 }
-                if (!zFound) {
+                if (ruleHit == null) {
                     rulesCurrent.rules.add(rule);
                     iAdded++;
+                } else if (!eq(ruleHit.group, rule.group)) {
+                    // 组名可能在 App 侧被改过（重命名 / 重新导入）。这里必须跟着更新，
+                    // 否则系统侧还留着旧组名，改完名的那组停用开关就失灵了。
+                    ruleHit.group = rule.group;
+                    iRenamed++;
                 }
             }
             int iLists = 0;
@@ -186,11 +192,28 @@ public final class RuleOps {
                     iLists++;
                 }
             }
-            if (iAdded > 0 || iLists > 0) {
-                write(rulesCurrent);
-                Diag.log("sync 合并：规则+" + iAdded + " 名单+" + iLists);
+            // 导入组的停用状态只在 App 侧改，这里按镜像全量对齐：
+            // 镜像里没有的组名 = 用户重新启用了，必须从停用表里删掉，否则关掉就再也打不开。
+            int iGroups = 0;
+            for (String strGroup : rulesMirror.disabledGroups) {
+                if (!rulesCurrent.disabledGroups.contains(strGroup)) {
+                    rulesCurrent.disabledGroups.add(strGroup);
+                    iGroups++;
+                }
             }
-            return iAdded + iLists;
+            Iterator<String> itGroups = rulesCurrent.disabledGroups.iterator();
+            while (itGroups.hasNext()) {
+                if (!rulesMirror.disabledGroups.contains(itGroups.next())) {
+                    itGroups.remove();
+                    iGroups++;
+                }
+            }
+            if (iAdded > 0 || iLists > 0 || iGroups > 0 || iRenamed > 0) {
+                write(rulesCurrent);
+                Diag.log("sync 合并：规则+" + iAdded + " 名单+" + iLists
+                        + " 分组状态" + iGroups + " 改名" + iRenamed);
+            }
+            return iAdded + iLists + iGroups + iRenamed;
         } catch (Throwable th) {
             Diag.log("mergeMirror 异常: " + th);
             return 0;

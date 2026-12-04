@@ -14,7 +14,8 @@
 
 | 版本 | 说明 | 下载 |
 |---|---|---|
-| **v1.8.2** | 最新版 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [Gitee 直链](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.2.apk) |
+| **v1.8.3** | 最新版 · 界面重做 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [jsDelivr 直链](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.3/nojump-1.8.3.apk) |
+| v1.8.2 | 修复装包跳转 | [nojump-1.8.2.apk](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.2.apk) |
 | v1.8.1 | 规则导入导出 | [nojump-1.8.1.apk](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.1.apk) |
 | v1.8.0 | 首版 | [nojump-1.8.0.apk](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.0.apk) |
 
@@ -90,6 +91,23 @@
 
 ## 更新说明
 
+### v1.8.3
+
+界面整体重做，功能逻辑没动，装上去就是另一个观感：
+
+- **整页流光背景**：四团柔光按正弦轨迹缓慢游走、彼此叠加，12 秒一圈，切页面时背景不动。取的是 HyperOS「BgEffect」那一套，不依赖 Compose / RuntimeShader，纯 `View` 自绘 + 预建 `RadialGradient`，30fps、不可见时自停。
+- **玻璃卡片**：卡片改成半透明渐变 + 一圈白色高光描边，光从卡片底下透上来；弹层仍是实底，保证表单可读。
+- **大标题**：页面标题随滚动在 0→92dp 内淡出并轻微缩小，同时固定顶栏接管，回到顶部自动还原。
+- **悬浮底栏**：贴底的实心白条换成悬浮玻璃胶囊，左右 16dp、离手势条 10dp。
+- **图标**：盾牌 + 贯穿斜带，颜色改为引用系统莫奈取色（`system_accent1_100` / `600`），跟着壁纸变。Android 12 以下解析不到该资源会回落到默认色。
+- **规则分组**：自定义与其他分组默认折叠，展开再收起不会丢高度；导入的规则自动命名「导入规则 1/2/3…」，不再全堆在一个地方，且分组支持改名。
+- **确认弹窗重做**：竖屏按内容高度展开/收起（展开 240ms），展开后一屏内能点到全部按钮，不用滚动；横屏改成居中对话框，左右两栏，四项勾选一屏放得下，入退场带 alpha + 缩放。
+- 修正：改名分组后组开关失灵（`mergeMirror` 现在会同步 group，需重启 system_server 生效）。
+
+### v1.8.2
+
+- 修复装包跳转经确认放行后，目标应用读不到待安装文件（安装器拿到的 uri 已被回收）
+
 ### v1.8.1
 
 - 新增「导出规则 / 导入规则」：设置页 → 规则备份，导出成 JSON 文件，换机或分享给别人时导入
@@ -121,7 +139,7 @@
 build.sh          javac → d8 → 重组 apk（改包名/版本号/图标/权限）→ zipalign → apksigner
 patch_manifest.py 直接改二进制 AXML：字符串池替换、加 uses-permission、改 versionCode
 patch_icon.py     改 res/r2.xml 的矢量路径与配色
-src/              33 个 Java 文件，约 8600 行
+src/              36 个 Java 文件，约 10500 行
 libs/xp.jar       Xposed API 桩，仅编译期使用（Apache-2.0，来自 LSPosed）
 ```
 
@@ -161,10 +179,10 @@ git push github v1.8.2
 
 ```json
 {
-  "versionCode": 10802,
-  "versionName": "1.8.2",
+  "versionCode": 10803,
+  "versionName": "1.8.3",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.2.apk",
+  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.3/nojump-1.8.3.apk",
   "note": "本次改了什么"
 }
 ```
@@ -181,7 +199,7 @@ https://gitee.com/leyulvmax/appjump/raw/master/update.json
 
 `versionCode` 比当前安装的大才会提示更新。`urlAlt` 是备用下载地址（可以直接给 APK 直链），弹窗里会多出一行「GitHub 打不开？走备用下载页」。
 
-jsDelivr 镜像的是 GitHub 仓库内容，不用手动同步；Gitee 那份停在 1.8.2，只当最后一道兜底 —— 它永远不会再报「有新版本」，不会造成误提示。
+备用直链用 jsDelivr 并**钉在 tag 上**（`@v1.8.3`）而不是 `@main`：jsDelivr 对分支有缓存，换版本后可能还发旧包；tag 是不可变的，指哪打哪。Gitee 那份停在 1.8.2，只当最后一道兜底 —— 它永远不会再报「有新版本」，不会造成误提示。
 
 ---
 

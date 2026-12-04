@@ -44,6 +44,12 @@ public class Rules {
     public final List<String> denyCallerPackages = new ArrayList();
     public final List<Rule> rules = new ArrayList();
 
+    /**
+     * 被整组停用的导入组名。停用只是判定时跳过，规则本身还在，
+     * 所以随时能重新打开，不用重新导入一遍。
+     */
+    public final List<String> disabledGroups = new ArrayList();
+
     public static class Rule {
         public boolean allow;
         public String dst;
@@ -51,6 +57,12 @@ public class Rules {
         public String src;
         /** 目标 Activity：全类名 / "*.XxxActivity" / "XxxActivity" / "*"（整个应用） */
         public String act;
+        /**
+         * 规则来路。空串 = 本机自己建的「自定义」；
+         * 其余是导入时给的组名（默认取文件名），同一批导入共用，
+         * 整组可以一键停用，不用逐条删。
+         */
+        public String group = "";
 
         public Rule() {
             this.src = "*";
@@ -233,6 +245,10 @@ public class Rules {
                 rulesDefaults.denyCallerPackages.clear();
                 rulesDefaults.denyCallerPackages.addAll(list(jSONObject.optJSONArray("denyCallerPackages")));
             }
+            if (jSONObject.has("disabledGroups")) {
+                rulesDefaults.disabledGroups.clear();
+                rulesDefaults.disabledGroups.addAll(list(jSONObject.optJSONArray("disabledGroups")));
+            }
             if (iOptInt < 2 && !rulesDefaults.allowCallerPackages.contains("com.android.intentresolver")) {
                 rulesDefaults.allowCallerPackages.add("com.android.intentresolver");
             }
@@ -264,7 +280,9 @@ public class Rules {
                 for (int i = 0; i < jSONArrayOptJSONArray.length(); i++) {
                     JSONObject jSONObjectOptJSONObject = jSONArrayOptJSONArray.optJSONObject(i);
                     if (jSONObjectOptJSONObject != null) {
-                        rulesDefaults.rules.add(new Rule(jSONObjectOptJSONObject.optString("src", "*"), jSONObjectOptJSONObject.optString("dst", "*"), jSONObjectOptJSONObject.optString("host", "*"), jSONObjectOptJSONObject.optString("act", "*"), jSONObjectOptJSONObject.optBoolean("allow", true)));
+                        Rule rule = new Rule(jSONObjectOptJSONObject.optString("src", "*"), jSONObjectOptJSONObject.optString("dst", "*"), jSONObjectOptJSONObject.optString("host", "*"), jSONObjectOptJSONObject.optString("act", "*"), jSONObjectOptJSONObject.optBoolean("allow", true));
+                        rule.group = jSONObjectOptJSONObject.optString("group", "");
+                        rulesDefaults.rules.add(rule);
                     }
                 }
             }
@@ -286,10 +304,28 @@ public class Rules {
         return arrayList;
     }
 
+    /** 这条规则所在的分组是否在生效。自定义（空串）永远是启用的 */
+    public boolean groupEnabled(String str) {
+        return str == null || str.isEmpty() || !this.disabledGroups.contains(str);
+    }
+
+    /** 这个组名有没有人用：改名时要拦住重名，不然两组规则会混在一起、开关也分不清 */
+    public boolean hasGroup(String str) {
+        if (str == null || str.isEmpty()) {
+            return false;
+        }
+        for (Rule rule : this.rules) {
+            if (str.equals(rule.group)) {
+                return true;
+            }
+        }
+        return this.disabledGroups.contains(str);
+    }
+
     /** 有没有页面级规则：没有就不必花一次包解析去查目标 Activity */
     public boolean hasActRules() {
         for (Rule rule : this.rules) {
-            if (rule.isActRule()) {
+            if (rule.isActRule() && groupEnabled(rule.group)) {
                 return true;
             }
         }
@@ -302,7 +338,7 @@ public class Rules {
      */
     public String findRule(String str, String str2, String str3) {
         for (Rule rule : this.rules) {
-            if (rule.isActRule()) {
+            if (rule.isActRule() || !groupEnabled(rule.group)) {
                 continue;
             }
             if (rule.matches(str, str2, str3)) {
@@ -322,7 +358,7 @@ public class Rules {
         }
         String strWild = null;
         for (Rule rule : this.rules) {
-            if (!rule.isActRule()) {
+            if (!rule.isActRule() || !groupEnabled(rule.group)) {
                 continue;
             }
             if (!Rule.eq(rule.src, str) || !Rule.eq(rule.dst, str2) || !Rule.eqHost(rule.host, str4) || !actMatches(rule.act, str3)) {
@@ -359,6 +395,7 @@ public class Rules {
             jSONObject.put("allowCallerPackages", arr(this.allowCallerPackages));
             jSONObject.put("allowTargetPackages", arr(this.allowTargetPackages));
             jSONObject.put("denyCallerPackages", arr(this.denyCallerPackages));
+            jSONObject.put("disabledGroups", arr(this.disabledGroups));
             JSONArray jSONArray = new JSONArray();
             for (Rule rule : this.rules) {
                 JSONObject jSONObject2 = new JSONObject();
@@ -367,6 +404,9 @@ public class Rules {
                 jSONObject2.put("host", rule.host);
                 jSONObject2.put("act", rule.act);
                 jSONObject2.put("allow", rule.allow);
+                if (rule.group != null && !rule.group.isEmpty()) {
+                    jSONObject2.put("group", rule.group);
+                }
                 jSONArray.put(jSONObject2);
             }
             jSONObject.put("rules", jSONArray);

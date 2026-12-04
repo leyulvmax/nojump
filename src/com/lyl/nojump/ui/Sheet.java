@@ -22,6 +22,7 @@ public final class Sheet extends Dialog {
     private final LinearLayout card;
     private final LinearLayout buttonRow;
     private TextView subtitle;
+    private ScrollView lastScroll;
     private boolean hasButton;
 
     private Sheet(Context context) {
@@ -99,7 +100,13 @@ public final class Sheet extends Dialog {
         LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(-1, i);
         layoutParams.topMargin = UiKit.dp(getContext(), 12.0f);
         this.card.addView(scrollView, layoutParams);
+        this.lastScroll = scrollView;
         return this;
+    }
+
+    /** 内容区的滚动容器：折叠/展开之后要按新内容重新算高度 */
+    public ScrollView scroll() {
+        return this.lastScroll;
     }
 
     public Sheet buttons(CharSequence charSequence, final Runnable runnable, CharSequence charSequence2, final Runnable runnable2) {

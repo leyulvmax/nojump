@@ -59,6 +59,13 @@ public final class UiKit {
     public static int DANGER;
     public static int DANGER_SOFT;
     public static int THUMB_OFF;
+    /**
+     * 玻璃模式：整页铺了流光背景，卡片改成半透明，让光透上来。
+     *
+     * 只在 card()/sheetBg() 里读，其余地方（徽章底色、开关轨道）仍然用不透明色 ——
+     * 那几个小块一旦半透明，叠在流光上会脏。
+     */
+    public static boolean GLASS;
 
     private static int seed = 0;
     private static float density = 2.0f;
@@ -116,6 +123,8 @@ public final class UiKit {
             DANGER_SOFT = mix(-1, 0xffef4444, 0.10f);
             THUMB_OFF = -1;
         }
+        // 整页流光背景一旦铺上，卡片就得半透明；这个开关只影响 card()
+        GLASS = true;
     }
 
     /** 系统 Monet 色板；token 名形如 system_accent1_500 */
@@ -187,6 +196,17 @@ public final class UiKit {
     }
 
     public static Drawable card(Context context, float f) {
+        if (GLASS) {
+            // 半透明玻璃：上端亮一点、下端实一点，叠在流光背景上能透出底下的光。
+            // 透明度别太低 —— 卡片上还有 15sp 正文，太透会跟着光一起「晃」，看久了累。
+            GradientDrawable gradientDrawable = new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{alpha(CARD_HI, DARK ? 0.72f : 0.76f), alpha(CARD, DARK ? 0.66f : 0.66f)});
+            gradientDrawable.setCornerRadius(dp(context, f));
+            gradientDrawable.setStroke(Math.max(1, dp(context, 0.8f)),
+                    DARK ? 0x1fffffff : 0x66ffffff);
+            return gradientDrawable;
+        }
         GradientDrawable gradientDrawable = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM, new int[]{CARD_HI, CARD});
         gradientDrawable.setCornerRadius(dp(context, f));
@@ -241,7 +261,7 @@ public final class UiKit {
         textView.setLetterSpacing(0.01f);
         textView.setPadding(dp(context, 6.0f), 0, 0, 0);
         LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(-1, -2);
-        layoutParams.topMargin = dp(context, 22.0f);
+        layoutParams.topMargin = dp(context, 24.0f);
         layoutParams.bottomMargin = dp(context, 8.0f);
         textView.setLayoutParams(layoutParams);
         return textView;
@@ -300,7 +320,7 @@ public final class UiKit {
      */
     public static LinearLayout settingRow(Context context, int i, boolean z, CharSequence charSequence, CharSequence charSequence2, View view) {
         LinearLayout linearLayoutRow = row(context);
-        linearLayoutRow.setMinimumHeight(dp(context, 64.0f));
+        linearLayoutRow.setMinimumHeight(dp(context, 68.0f));
         linearLayoutRow.setPadding(dp(context, 18.0f), dp(context, 12.0f), dp(context, 16.0f), dp(context, 12.0f));
         if (i != 0) {
             linearLayoutRow.addView(badge(context, i, ACCENT_INK, ACCENT_SOFT));

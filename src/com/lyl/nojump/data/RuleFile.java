@@ -65,6 +65,16 @@ public final class RuleFile {
      * @throws IllegalArgumentException 文件不是规则文件（给界面直接 toast 用）
      */
     public static int[] importText(Context context, String text) {
+        return importText(context, text, null);
+    }
+
+    /**
+     * 带分组的导入。
+     *
+     * @param groupName 这一批规则的组名。文件里规则自己带了 group（本机导出的备份）就保留原组，
+     *                  没带的（别人手写的、老版本导出的）统一归到这个组名下，方便整组开关。
+     */
+    public static int[] importText(Context context, String text, String groupName) {
         if (text == null || text.trim().isEmpty()) {
             throw new IllegalArgumentException("文件是空的");
         }
@@ -84,6 +94,11 @@ public final class RuleFile {
         Rules local = RulesRepo.load(context);
         int addedRules = 0;
         for (Rules.Rule rule : incoming.rules) {
+            // 文件里没写分组的，归到这次导入的组；写了就按原样保留
+            if ((rule.group == null || rule.group.isEmpty())
+                    && groupName != null && !groupName.isEmpty()) {
+                rule.group = groupName;
+            }
             if (!hasRule(local.rules, rule)) {
                 local.rules.add(rule);
                 addedRules++;
@@ -164,6 +179,10 @@ public final class RuleFile {
             item.put("host", rule.host);
             item.put("act", rule.act);
             item.put("allow", rule.allow);
+            // 带上分组：自己导出再导入时能回到原来的组，不会全变成「自定义」
+            if (rule.group != null && !rule.group.isEmpty()) {
+                item.put("group", rule.group);
+            }
             array.put(item);
         }
         return array;

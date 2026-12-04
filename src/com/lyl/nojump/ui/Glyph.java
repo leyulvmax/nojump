@@ -34,6 +34,8 @@ public final class Glyph extends View {
     public static final int REFRESH = 20;
     public static final int EXPORT = 21;
     public static final int IMPORT = 22;
+    public static final int CLOSE = 23;
+    public static final int BOOKMARK = 24;
 
     private final Paint paint = new Paint(1);
     private final Path path = new Path();
@@ -299,6 +301,21 @@ public final class Glyph extends View {
                 this.path.moveTo(7.8f, 12.4f);
                 this.path.lineTo(12.0f, 16.6f);
                 this.path.lineTo(16.2f, 12.4f);
+                canvas.drawPath(this.path, this.paint);
+                break;
+            case CLOSE:
+                // 弹层右上角的叉：两条对角线，圆头收尾
+                canvas.drawLine(6.6f, 6.6f, 17.4f, 17.4f, this.paint);
+                canvas.drawLine(17.4f, 6.6f, 6.6f, 17.4f, this.paint);
+                break;
+            case BOOKMARK:
+                // 「保存为规则」的小书签：上边平、下边剪成 V 口
+                this.path.moveTo(6.4f, 3.6f);
+                this.path.lineTo(17.6f, 3.6f);
+                this.path.lineTo(17.6f, 20.6f);
+                this.path.lineTo(12.0f, 16.2f);
+                this.path.lineTo(6.4f, 20.6f);
+                this.path.close();
                 canvas.drawPath(this.path, this.paint);
                 break;
             default:

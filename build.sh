@@ -24,7 +24,7 @@ HERE="$(wpath "$(cd "$(dirname "$0")" && pwd)")"
 export MSYS_NO_PATHCONV=1
 # 发版只改这两个
 VER_OLD="1.0.2"
-VER_NEW="1.8.1"
+VER_NEW="1.8.3"
 SDK="$(wpath "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}")"
 BT="${BUILD_TOOLS:-$SDK/build-tools/36.0.0}"
 AJAR="$SDK/platforms/android-36/android.jar"
@@ -94,15 +94,19 @@ with zipfile.ZipFile(orig_path) as zi, zipfile.ZipFile(out, "w", zipfile.ZIP_DEF
             print("  manifest: %d strings -> %s / %s, label=%s (%d 处), versionCode=%d, INTERNET+%d"
                   % (cnt, PKG_NEW, VER_NEW, APP_LABEL, lcnt, vcode, pc))
         elif n == "res/r2.xml":
-            # 启动图标（108x108 矢量图）：换路径和配色
+            # 启动图标（108x108 矢量图）：圆角底 + 盾牌描边 + 贯穿斜带。
+            # 颜色引用系统莫奈取色 @android:color/system_accent1_*：
+            # 底用 100（浅色调）、图形用 600（同色系深色调），跟着壁纸自动变。
             data = patch_icon(
                 data,
-                ["M0,0h108v108h-108z",
-                 "M54,17L82,28V52C82,72 69,86 54,92C39,86 26,72 26,52V28L54,17Z",
-                 "M43.6,74.7L71.6,36.7L64.4,31.3L36.4,69.3Z"],
-                [0xFF0E3B33, 0xFFEAF7F2, 0xFFE5484D],
+                ["M24,0H84A24,24 0 0 1 108,24V84A24,24 0 0 1 84,108"
+                 "H24A24,24 0 0 1 0,84V24A24,24 0 0 1 24,0Z",
+                 "M54,18L84,30V54C84,73 70,87 54,93C38,87 24,73 24,54V30Z"
+                 "M54,28L33,38V54C33,67 43,77 54,83C65,77 75,67 75,54V38Z",
+                 "M25.18,37.25L68.68,75.75L75.32,68.25L31.82,29.75Z"],
+                ["ref:0x0106003a", "ref:0x0106003f", "ref:0x0106003f"],
             )
-            print("  icon: res/r2.xml 已换成盾牌+禁止斜杠")
+            print("  icon: res/r2.xml 已换成莫奈取色盾牌")
         elif n == "assets/xposed_init":
             data = data.decode("utf-8").replace(PKG_OLD, PKG_NEW).encode("utf-8")
             print("  xposed_init:", data.decode("utf-8").strip())

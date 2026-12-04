@@ -1,14 +1,18 @@
 package com.lyl.nojump.ui;
 
 import android.app.Activity;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.database.Cursor;
 import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.provider.OpenableColumns;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -16,6 +20,8 @@ import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
 import android.view.WindowInsets;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.BaseAdapter;
@@ -75,16 +81,32 @@ public class MainActivity extends Activity {
     private Toggle paySwitch;
     private Toggle extrasSwitch;
     private LinearLayout logBox;
-    private boolean logExpanded = true;
+    /** 记录默认只铺 5 条：30 条全展开会让整页很长，想看全的点「展开全部」 */
+    private boolean logExpanded = false;
     private Rules rules;
     private LinearLayout rulesBox;
+    /** 规则分组默认全收起：几十条平铺会滑到手指抽筋，点组名才展开 */
+    private final Set<String> expandedGroups = new HashSet<String>();
+    /** 规则弹层的内容区，用来跟着展开状态调高度 */
+    private ScrollView rulesScroll;
+    /** 刚点开/收起的组名：重画后把这一组滚回可见位置 */
+    private String scrollGroup;
     private LinearLayout statusBox;
+    /** 整页流光背景（四个页面共用一张，切 tab 时不动） */
+    private FlowView flowBg;
+    /** 固定顶栏：页面滚起来之后接住大标题，形成 LargeTitle 收缩效果 */
+    private FrameLayout fixedBar;
+    private TextView fixedTitle;
+    /** 每个页面的大标题与副标题，滚动时按进度淡出、缩小 */
+    private final TextView[] pageTitles = new TextView[4];
+    private final TextView[] pageSubs = new TextView[4];
     private TextView allowSub;
     private TextView denySub;
-    private TextView ruleCountView;
+    /** 「规则」入口行的副标题，显示条数 */
+    private TextView ruleSub;
 
     private final LinearLayout[] pages = new LinearLayout[4];
-    private final ScrollView[] scrolls = new ScrollView[4];
+    private final PageScroll[] scrolls = new PageScroll[4];
     private final LinearLayout[] tabItems = new LinearLayout[4];
     private final Glyph[] tabGlyphs = new Glyph[4];
     private final TextView[] tabTexts = new TextView[4];
@@ -130,14 +152,29 @@ public class MainActivity extends Activity {
     private LinearLayout cardBox() {
         LinearLayout linearLayoutColumn = UiKit.column(this);
         linearLayoutColumn.setBackground(UiKit.card(this));
+        // 行内的水波纹是矩形的，不裁一下会从卡片的圆角里漏出来，像四个小尖角
+        try {
+            linearLayoutColumn.setClipToOutline(true);
+        } catch (Throwable unused) {
+        }
         return linearLayoutColumn;
     }
 
     private Toggle addSwitch(LinearLayout linearLayout, int i, String str, String str2, boolean z, final Toggle.Listener listener) {
-        Toggle toggle = new Toggle(this);
+        final Toggle toggle = new Toggle(this);
         toggle.setChecked(z, false);
         toggle.setOnChangeListener(listener);
-        linearLayout.addView(UiKit.settingRow(this, i, false, str, str2, toggle));
+        LinearLayout linearLayoutRow = UiKit.settingRow(this, i, false, str, str2, toggle);
+        // 整行可点：手指落在文字上也能切换，不用非得戳中右边那颗小开关
+        linearLayoutRow.setBackground(UiKit.ripple(UiKit.tonal(this, 0.0f, 0),
+                UiKit.alpha(UiKit.INK, 0.05f)));
+        linearLayoutRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                toggle.performClick();
+            }
+        });
+        linearLayout.addView(linearLayoutRow);
         return toggle;
     }
 
@@ -161,6 +198,8 @@ public class MainActivity extends Activity {
                 this.allowSub = textView;
             } else if (i == Glyph.BAN) {
                 this.denySub = textView;
+            } else if (i == Glyph.LIST) {
+                this.ruleSub = textView;
             }
         }
         linearLayoutRow.addView(UiKit.chevron(this));
@@ -169,11 +208,20 @@ public class MainActivity extends Activity {
         return linearLayoutRow;
     }
 
-    /** 页面头部：大标题（可选右侧按钮）+ 一句说明 */
-    private void header(LinearLayout linearLayout, String str, String str2, View view) {
+    /**
+     * 页面头部：大标题（可选右侧按钮）+ 一句说明。
+     *
+     * 标题和说明都留了引用，滚动时由 syncLargeTitle 做缩小淡出 —— 收缩效果的
+     * 另一半在固定顶栏，两边用同一个滚动进度驱动。
+     */
+    private void header(int iPage, LinearLayout linearLayout, String str, String str2, View view) {
         LinearLayout linearLayoutRow = UiKit.row(this);
         linearLayoutRow.setGravity(16);
-        linearLayoutRow.addView(UiKit.title(this, str), new LinearLayout.LayoutParams(0, -2, 1.0f));
+        TextView textViewTitle = UiKit.title(this, str);
+        // 缩放轴放在左边，收缩时不会往中间跑
+        textViewTitle.setPivotX(0.0f);
+        this.pageTitles[iPage] = textViewTitle;
+        linearLayoutRow.addView(textViewTitle, new LinearLayout.LayoutParams(0, -2, 1.0f));
         if (view != null) {
             linearLayoutRow.addView(view, new LinearLayout.LayoutParams(UiKit.dp(this, 40.0f), UiKit.dp(this, 40.0f)));
         }
@@ -183,7 +231,9 @@ public class MainActivity extends Activity {
             return;
         }
         linearLayout.addView(UiKit.spacer(this, 7.0f));
-        linearLayout.addView(UiKit.text(this, str2, 12.5f, UiKit.INK3, false));
+        TextView textViewSub = UiKit.text(this, str2, 12.5f, UiKit.INK3, false);
+        this.pageSubs[iPage] = textViewSub;
+        linearLayout.addView(textViewSub);
         linearLayout.addView(UiKit.spacer(this, 16.0f));
     }
 
@@ -443,15 +493,32 @@ public class MainActivity extends Activity {
         frameLayout.setClipChildren(false);
         this.root = frameLayout;
 
+        // 整页流光：四个页面共用一张固定背景，切 tab 时背景不动。
+        // 页面自己不留底色，卡片走 UiKit.GLASS 半透明，光就从卡片底下透上来。
+        FlowView flowView = new FlowView(this);
+        this.flowBg = flowView;
+        // 铺满整屏时颗粒看不出来，只白白多一遍全屏混合
+        flowView.setGrainEnabled(false);
+        int[] iArr = flowPalette();
+        flowView.setPalette(iArr[0], iArr[1], iArr[2], iArr[3], iArr[4]);
+        frameLayout.addView(flowView, new FrameLayout.LayoutParams(-1, -1));
+
         for (int i = 0; i < 4; i++) {
-            ScrollView scrollView = new ScrollView(this);
-            scrollView.setFillViewport(false);
-            scrollView.setVerticalScrollBarEnabled(false);
+            PageScroll pageScroll = new PageScroll(this);
+            pageScroll.setFillViewport(false);
+            pageScroll.setVerticalScrollBarEnabled(false);
             LinearLayout linearLayoutColumn = UiKit.column(this);
-            scrollView.addView(linearLayoutColumn, new FrameLayout.LayoutParams(-1, -2));
-            frameLayout.addView(scrollView, new FrameLayout.LayoutParams(-1, -1));
-            scrollView.setVisibility(i == TAB_HOME ? 0 : 8);
-            this.scrolls[i] = scrollView;
+            pageScroll.addView(linearLayoutColumn, new FrameLayout.LayoutParams(-1, -2));
+            frameLayout.addView(pageScroll, new FrameLayout.LayoutParams(-1, -1));
+            pageScroll.setVisibility(i == TAB_HOME ? 0 : 8);
+            final int iPage = i;
+            pageScroll.setOnScroll(new PageScroll.OnScroll() {
+                @Override
+                public void onScroll(int y) {
+                    syncLargeTitle(iPage, y);
+                }
+            });
+            this.scrolls[i] = pageScroll;
             this.pages[i] = linearLayoutColumn;
         }
 
@@ -460,8 +527,14 @@ public class MainActivity extends Activity {
         settingsPage();
         aboutPage();
 
+        this.fixedBar = buildFixedBar();
+        frameLayout.addView(this.fixedBar, new FrameLayout.LayoutParams(-1, UiKit.dp(this, 52.0f), 48));
+
         this.bar = buildBar();
         FrameLayout.LayoutParams layoutParamsBar = new FrameLayout.LayoutParams(-1, -2, 80);
+        layoutParamsBar.leftMargin = UiKit.dp(this, 16.0f);
+        layoutParamsBar.rightMargin = UiKit.dp(this, 16.0f);
+        layoutParamsBar.bottomMargin = UiKit.dp(this, 10.0f);
         frameLayout.addView(this.bar, layoutParamsBar);
 
         frameLayout.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
@@ -485,6 +558,14 @@ public class MainActivity extends Activity {
                 if (MainActivity.this.donateScroll != null) {
                     MainActivity.this.donateScroll.setPadding(0, i, 0, i2);
                 }
+                // 固定顶栏从状态栏顶上盖下来，别在状态栏和标题之间留一条缝
+                if (MainActivity.this.fixedBar != null) {
+                    MainActivity.this.fixedBar.setPadding(UiKit.dp(MainActivity.this, 20.0f), i,
+                            UiKit.dp(MainActivity.this, 18.0f), 0);
+                    ViewGroup.LayoutParams layoutParams = MainActivity.this.fixedBar.getLayoutParams();
+                    layoutParams.height = i + UiKit.dp(MainActivity.this, 52.0f);
+                    MainActivity.this.fixedBar.setLayoutParams(layoutParams);
+                }
                 setBarBottomMargin(i2);
                 return windowInsets;
             }
@@ -493,10 +574,61 @@ public class MainActivity extends Activity {
         return frameLayout;
     }
 
+    /** 固定顶栏：默认全透明，页面滚到一定程度才连背景带标题一起浮上来 */
+    private FrameLayout buildFixedBar() {
+        FrameLayout frameLayout = new FrameLayout(this);
+        GradientDrawable gradientDrawable = new GradientDrawable();
+        gradientDrawable.setColor(UiKit.alpha(UiKit.DARK ? 0xff101216 : 0xfff4f6f9,
+                UiKit.DARK ? 0.90f : 0.86f));
+        float fDp = UiKit.dp(this, 20.0f);
+        gradientDrawable.setCornerRadii(new float[]{0.0f, 0.0f, 0.0f, 0.0f, fDp, fDp, fDp, fDp});
+        frameLayout.setBackground(gradientDrawable);
+        frameLayout.setAlpha(0.0f);
+        frameLayout.setPadding(UiKit.dp(this, 20.0f), 0, UiKit.dp(this, 18.0f), 0);
+        // 只是块"接住标题"的板子，别拦走底下内容的点击
+        frameLayout.setClickable(false);
+
+        this.fixedTitle = UiKit.text(this, TAB_LABELS[TAB_HOME], 15.5f, UiKit.INK, true);
+        this.fixedTitle.setSingleLine(true);
+        this.fixedTitle.setEllipsize(TextUtils.TruncateAt.END);
+        frameLayout.addView(this.fixedTitle, new FrameLayout.LayoutParams(-2, -2, 19));
+        return frameLayout;
+    }
+
+    /**
+     * 顶部大标题收缩（LargeTitle）。
+     *
+     * 在页面滚动 0 → 92dp 的区间里，页面内的大标题按比例缩小、淡出，同时固定顶栏
+     * 从全透明浮上来接住它；滚回顶部再反过来。用同一份进度，两边不会错位。
+     * 只处理当前页 —— 另外三页的 ScrollView 也在，别顺手把它们的标题改掉。
+     */
+    private void syncLargeTitle(int iPage, int iScrollY) {
+        if (iPage != this.tab) {
+            return;
+        }
+        float f = Math.min(1.0f, Math.max(0.0f, iScrollY / (float) UiKit.dp(this, 92.0f)));
+        if (this.fixedBar != null) {
+            this.fixedBar.setAlpha(f);
+        }
+        TextView textViewTitle = this.pageTitles[iPage];
+        if (textViewTitle != null) {
+            textViewTitle.setAlpha(1.0f - f);
+            float fScale = 1.0f - 0.10f * f;
+            textViewTitle.setScaleX(fScale);
+            textViewTitle.setScaleY(fScale);
+        }
+        TextView textViewSub = this.pageSubs[iPage];
+        if (textViewSub != null) {
+            // 副标题淡得比标题快：两行同时收会显得整块在缩
+            textViewSub.setAlpha(1.0f - Math.min(1.0f, f * 1.5f));
+        }
+    }
+
     private void setBarBottomMargin(int i) {
         try {
             FrameLayout.LayoutParams layoutParams = (FrameLayout.LayoutParams) this.bar.getLayoutParams();
-            layoutParams.bottomMargin = i;
+            // 胶囊是悬空的，导航栏之上再抬 10dp，别贴着屏幕边
+            layoutParams.bottomMargin = i + UiKit.dp(this, 10.0f);
             this.bar.setLayoutParams(layoutParams);
         } catch (Throwable unused) {
         }
@@ -515,12 +647,12 @@ public class MainActivity extends Activity {
                 toast("已刷新");
             }
         });
-        header(linearLayout, "主页", "跨应用跳转先经你确认；拦截开关、名单和记录都在「功能」页。", frameLayoutRefresh);
+        header(TAB_HOME, linearLayout, "主页", "跨应用跳转先经你确认；拦截开关、名单和记录都在「功能」页。", frameLayoutRefresh);
 
         this.statusBox = UiKit.column(this);
         linearLayout.addView(this.statusBox);
 
-        linearLayout.addView(UiKit.spacer(this, 18.0f));
+        linearLayout.addView(UiKit.spacer(this, 14.0f));
         LinearLayout linearLayoutCard = cardBox();
         linearLayoutCard.addView(infoBlock("设备名称", deviceName()));
         linearLayoutCard.addView(infoBlock("设备型号", safe(Build.MODEL)));
@@ -555,7 +687,7 @@ public class MainActivity extends Activity {
     /** 功能页：拦截开关 + 名单 + 规则 + 记录 */
     private void funcPage() {
         LinearLayout linearLayout = this.pages[TAB_FUNC];
-        header(linearLayout, "功能", "拦截开关、名单、规则和每一次拦截记录。", null);
+        header(TAB_FUNC, linearLayout, "功能", "拦截开关、名单、规则和每一次拦截记录。", null);
 
         linearLayout.addView(UiKit.section(this, "拦截"));
         LinearLayout linearLayoutCard = cardBox();
@@ -603,20 +735,17 @@ public class MainActivity extends Activity {
         });
         linearLayout.addView(linearLayoutCard2);
 
-        LinearLayout linearLayoutSectionRow = UiKit.row(this);
-        TextView textViewSection = UiKit.section(this, "规则");
-        this.ruleCountView = UiKit.text(this, "", 11.5f, UiKit.INK3, false);
-        LinearLayout.LayoutParams layoutParamsSection = new LinearLayout.LayoutParams(-2, -2);
-        layoutParamsSection.bottomMargin = UiKit.dp(this, 8.0f);
-        layoutParamsSection.rightMargin = UiKit.dp(this, 6.0f);
-        linearLayoutSectionRow.addView(textViewSection, new LinearLayout.LayoutParams(0, -2, 1.0f));
-        linearLayoutSectionRow.addView(this.ruleCountView, layoutParamsSection);
-        LinearLayout.LayoutParams layoutParamsRow = new LinearLayout.LayoutParams(-1, -2);
-        layoutParamsRow.topMargin = UiKit.dp(this, 8.0f);
-        linearLayout.addView(linearLayoutSectionRow, layoutParamsRow);
-        LinearLayout linearLayoutColumn = UiKit.column(this);
-        this.rulesBox = linearLayoutColumn;
-        linearLayout.addView(linearLayoutColumn);
+        // 规则可能几十条，平铺在功能页会把「最近记录」顶到很下面，滑半天看不到。
+        // 改成和名单一样的入口行，点开进二级弹层看全部。
+        linearLayout.addView(UiKit.section(this, "规则"));
+        LinearLayout linearLayoutCard3 = cardBox();
+        navCard(linearLayoutCard3, Glyph.LIST, UiKit.ACCENT, "规则", "按应用、按页面单独放行或拦截", new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                showRules();
+            }
+        });
+        linearLayout.addView(linearLayoutCard3);
 
         LinearLayout linearLayoutSectionRow2 = UiKit.row(this);
         linearLayoutSectionRow2.addView(UiKit.section(this, "最近记录"), new LinearLayout.LayoutParams(0, -2, 1.0f));
@@ -643,7 +772,7 @@ public class MainActivity extends Activity {
     /** 设置页：记录与例外 */
     private void settingsPage() {
         LinearLayout linearLayout = this.pages[TAB_SET];
-        header(linearLayout, "设置", "记录写什么、哪些跳转不必问。", null);
+        header(TAB_SET, linearLayout, "设置", "记录写什么、哪些跳转不必问。", null);
 
         linearLayout.addView(UiKit.section(this, "记录"));
         LinearLayout linearLayoutCard = cardBox();
@@ -775,13 +904,18 @@ public class MainActivity extends Activity {
     private void readRuleFile(Uri uri) {
         try {
             InputStream in = getContentResolver().openInputStream(uri);
-            int[] result = RuleFile.importText(this, RuleFile.readAll(in));
+            // 每次导入都单独成组，名字按「导入规则1 / 2 / 3」往下排：
+            // 跟文件名走的话，同一个文件导两次会并回一个组，几十条攒在一起没法整组开关
+            String groupName = nextImportGroupName();
+            String from = pickedFileName(uri);
+            int[] result = RuleFile.importText(this, RuleFile.readAll(in), groupName);
             this.rules = RulesRepo.load(this);
             refresh();
             if (result[0] == 0 && result[1] == 0) {
                 toast("没有新内容，这些规则本机都已经有了");
             } else {
-                toast("已导入 " + result[0] + " 条规则、"
+                toast("已导入 " + result[0] + " 条规则到「" + groupName + "」"
+                        + (from == null ? "" : "（" + from + "）") + "、"
                         + result[1] + " 个名单条目，现有 " + result[2] + " 条规则");
             }
         } catch (IllegalArgumentException e) {
@@ -792,10 +926,52 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 下一组的名字：从「导入规则1」开始找第一个没被占用的序号 */
+    private String nextImportGroupName() {
+        int iNum = 1;
+        // 组可能被用户改过名，所以不能只数「导入规则N」的最大值，得看名字是否真的空着
+        while (this.rules.hasGroup("导入规则" + iNum)) {
+            iNum++;
+        }
+        return "导入规则" + iNum;
+    }
+
+    /** 取 SAF 选中的文件名，去掉扩展名，只在提示里标明这批是从哪个文件来的 */
+    private String pickedFileName(Uri uri) {
+        String name = null;
+        Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                name = cursor.getString(0);
+            }
+        } catch (Throwable unused) {
+        } finally {
+            if (cursor != null) {
+                try {
+                    cursor.close();
+                } catch (Throwable unused) {
+                }
+            }
+        }
+        if (name == null || name.isEmpty()) {
+            name = uri.getLastPathSegment();
+        }
+        if (name == null || name.isEmpty()) {
+            return null;
+        }
+        int iDot = name.lastIndexOf('.');
+        if (iDot > 0) {
+            name = name.substring(0, iDot);
+        }
+        return name;
+    }
+
     /** 关于页：版本与署名 */
     private void aboutPage() {
         LinearLayout linearLayout = this.pages[TAB_ABOUT];
-        header(linearLayout, "关于", "在系统框架里拦下跨应用跳转，先问过你再放行。", null);
+        header(TAB_ABOUT, linearLayout, "关于", "在系统框架里拦下跨应用跳转，先问过你再放行。", null);
+        linearLayout.addView(flowCover());
 
         linearLayout.addView(UiKit.section(this, "信息"));
         LinearLayout linearLayoutCard = cardBox();
@@ -826,14 +1002,92 @@ public class MainActivity extends Activity {
         linearLayout.addView(textViewText3);
     }
 
+    /**
+     * 关于页顶部的流光封面：应用图标 + 名称 + 版本。
+     *
+     * 背景是四团缓慢游走的柔光（FlowView），卡片圆角裁切，文字直接压在光上。
+     * 深浅色各算一套：浅色底淡、深色底浓，保证文字对比度不掉。
+     */
+    private View flowCover() {
+        FrameLayout frameLayout = new FrameLayout(this);
+        // 整页已经有流光了，封面再放一张会互相打架、字也发飘。
+        // 这里改成主色对角渐变：一层实心的「色块」，和后面的玻璃卡片拉开层次。
+        GradientDrawable gradientDrawable = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR, new int[]{
+                UiKit.mix(UiKit.ACCENT, UiKit.BG, 0.16f),
+                UiKit.mix(UiKit.ACCENT, UiKit.BG, 0.62f)});
+        gradientDrawable.setCornerRadius(UiKit.dp(this, 26.0f));
+        frameLayout.setBackground(gradientDrawable);
+        frameLayout.setClipToOutline(true);
+
+        int iInk = UiKit.ON_ACCENT;
+        LinearLayout linearLayout = UiKit.column(this);
+        linearLayout.setGravity(17);
+
+        ImageView imageView = new ImageView(this);
+        try {
+            imageView.setImageDrawable(getPackageManager().getApplicationIcon(getPackageName()));
+        } catch (Throwable unused) {
+            // 拿不到图标就留一块空底，不影响布局
+        }
+        GradientDrawable gradientDrawable2 = new GradientDrawable();
+        gradientDrawable2.setColor(UiKit.alpha(iInk, 0.18f));
+        gradientDrawable2.setCornerRadius(UiKit.dp(this, 17.0f));
+        imageView.setBackground(gradientDrawable2);
+        imageView.setClipToOutline(true);
+        linearLayout.addView(imageView, new LinearLayout.LayoutParams(UiKit.dp(this, 58.0f), UiKit.dp(this, 58.0f)));
+
+        LinearLayout.LayoutParams layoutParamsName = new LinearLayout.LayoutParams(-2, -2);
+        layoutParamsName.topMargin = UiKit.dp(this, 11.0f);
+        linearLayout.addView(UiKit.text(this, "跳转拦截", 20.0f, iInk, true), layoutParamsName);
+
+        LinearLayout.LayoutParams layoutParamsVer = new LinearLayout.LayoutParams(-2, -2);
+        layoutParamsVer.topMargin = UiKit.dp(this, 4.0f);
+        linearLayout.addView(UiKit.text(this, "v" + versionName() + " · LSPosed · 系统框架",
+                11.5f, UiKit.alpha(iInk, 0.72f), false), layoutParamsVer);
+
+        frameLayout.addView(linearLayout, new FrameLayout.LayoutParams(-2, -2, 17));
+
+        LinearLayout.LayoutParams layoutParamsCard = new LinearLayout.LayoutParams(-1, UiKit.dp(this, 196.0f));
+        layoutParamsCard.topMargin = UiKit.dp(this, 2.0f);
+        layoutParamsCard.bottomMargin = UiKit.dp(this, 18.0f);
+        frameLayout.setLayoutParams(layoutParamsCard);
+        return frameLayout;
+    }
+
+    /** 流光配色：主色 + 暖 + 冷 + 粉，都往底色里兑，浅色淡、深色浓 */
+    private int[] flowPalette() {
+        boolean z = UiKit.DARK;
+        int iAccent = UiKit.ACCENT;
+        int iBase = z ? UiKit.mix(UiKit.BG, iAccent, 0.12f) : UiKit.mix(-1, iAccent, 0.05f);
+        int iWarm = z ? 0xffff8f5e : 0xffffb27a;
+        int iCool = z ? 0xff6f8bff : 0xff9ec2ff;
+        int iPink = z ? 0xffff6f9c : 0xffffa9c6;
+        // 浓度定过两轮：第一版淡到在浅色底上几乎看不出色，这一版把混色比例与 alpha 各抬一档，
+        // 白底上能明确看到一团暖光、一团蓝光在走，但不至于压住卡片的字
+        return new int[]{
+                iBase,
+                UiKit.alpha(UiKit.mix(iBase, iAccent, 0.80f), z ? 0.80f : 0.70f),
+                UiKit.alpha(UiKit.mix(iBase, iWarm, 0.70f), z ? 0.64f : 0.60f),
+                UiKit.alpha(UiKit.mix(iBase, iCool, 0.66f), z ? 0.56f : 0.54f),
+                UiKit.alpha(UiKit.mix(iBase, iPink, 0.64f), z ? 0.48f : 0.50f),
+        };
+    }
+
     // ---------------------------------------------------------------- 底栏
 
     /** 底栏：贴底的扁平条（参考应用的样子），选中项图标与文字转为主文字色 */
     private LinearLayout buildBar() {
         LinearLayout linearLayout = UiKit.row(this);
         linearLayout.setGravity(16);
-        linearLayout.setPadding(UiKit.dp(this, 6.0f), UiKit.dp(this, 7.0f), UiKit.dp(this, 6.0f), UiKit.dp(this, 9.0f));
-        linearLayout.setBackground(UiKit.stroke(this, 0.0f, UiKit.CARD, UiKit.LINE_SOFT));
+        linearLayout.setPadding(UiKit.dp(this, 6.0f), UiKit.dp(this, 8.0f), UiKit.dp(this, 6.0f), UiKit.dp(this, 8.0f));
+        // 悬浮玻璃胶囊：贴在整页流光上，底色和卡片同一套 alpha，
+        // 一条贴边的实心白条会把底下的光硬生生截断
+        GradientDrawable gradientDrawable = new GradientDrawable();
+        gradientDrawable.setColor(UiKit.alpha(UiKit.CARD, UiKit.DARK ? 0.86f : 0.90f));
+        gradientDrawable.setCornerRadius(UiKit.dp(this, 26.0f));
+        gradientDrawable.setStroke(Math.max(1, UiKit.dp(this, 0.8f)), UiKit.DARK ? 0x24ffffff : 0x66ffffff);
+        linearLayout.setBackground(gradientDrawable);
         for (int i = 0; i < 4; i++) {
             LinearLayout linearLayoutColumn = UiKit.column(this);
             linearLayoutColumn.setGravity(17);
@@ -875,6 +1129,12 @@ public class MainActivity extends Activity {
             this.tabTexts[k].setTextColor(z ? UiKit.INK : UiKit.INK3);
             this.tabTexts[k].setTypeface(Typeface.create(z ? "sans-serif-medium" : "sans-serif", 0));
         }
+        // 顶栏接的是「当前页」的标题和滚动进度：切过去时若那页已经滚了一半，
+        // 顶栏要直接出现在对应高度，而不是从透明重新淡进来
+        if (this.fixedTitle != null) {
+            this.fixedTitle.setText(TAB_LABELS[i]);
+        }
+        syncLargeTitle(i, this.scrolls[i] == null ? 0 : this.scrolls[i].getScrollY());
         slideTo(from, i);
     }
 
@@ -1566,6 +1826,303 @@ public class MainActivity extends Activity {
         showAppList(true);
     }
 
+    /**
+     * 规则二级页。规则条数可以很多，平铺在功能页会把「最近记录」顶到很下面，
+     * 滑半天看不到。整页搬进弹层，底栏仍然只有 4 个 tab。
+     */
+    private void showRules() {
+        LinearLayout linearLayoutColumn = UiKit.column(this);
+        int iDp = UiKit.dp(this, 18.0f);
+        linearLayoutColumn.setPadding(iDp, 0, iDp, UiKit.dp(this, 4.0f));
+        this.rulesBox = linearLayoutColumn;
+        this.scrollGroup = null;
+        fillRules();
+
+        Sheet sheet = Sheet.make(this, "规则",
+                "点组名展开或收起；导入的规则按文件名分组，可以整组关掉");
+        // 不给上限的话 ScrollView 会跟着内容一起长，规则一多整张卡片顶出屏幕还滑不动。
+        // 高度按「组标题 + 已展开组的条数」估，封顶半屏：收起时卡片就只有几行组名那么高。
+        sheet.content(linearLayoutColumn, rulesSheetHeight());
+        this.rulesScroll = sheet.scroll();
+        sheet.buttons("关闭", null, null, null);
+        sheet.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialogInterface) {
+                // 弹层关掉后旧容器还在内存里，refresh 不能继续往里塞控件
+                MainActivity.this.rulesBox = null;
+                MainActivity.this.rulesScroll = null;
+            }
+        });
+        sheet.show();
+    }
+
+    /** 按「来源」归堆：空串是手动建的「自定义」，其余是导入时按文件名起的组 */
+    private List<String> ruleGroupOrder(HashMap<String, List<Rules.Rule>> mapOut) {
+        List<String> order = new ArrayList<String>();
+        mapOut.clear();
+        for (Rules.Rule rule : this.rules.rules) {
+            String strGroup = rule.group == null ? "" : rule.group;
+            if (!mapOut.containsKey(strGroup)) {
+                mapOut.put(strGroup, new ArrayList<Rules.Rule>());
+                order.add(strGroup);
+            }
+            mapOut.get(strGroup).add(rule);
+        }
+        // 自定义永远排最前，导入的按出现顺序跟在后面
+        if (order.remove("")) {
+            order.add(0, "");
+        }
+        return order;
+    }
+
+    /**
+     * 规则弹层的高度：组标题估 58dp，展开的组再按条数加 70dp，封顶半屏。
+     * 全收起时就是几条组名那么高，展开一组也不会把卡片撑出屏幕。
+     */
+    private int rulesSheetHeight() {
+        HashMap<String, List<Rules.Rule>> groups = new HashMap<String, List<Rules.Rule>>();
+        List<String> order = ruleGroupOrder(groups);
+        int iHeight = UiKit.dp(this, 16.0f);
+        for (String strGroup : order) {
+            iHeight += UiKit.dp(this, 58.0f);
+            if (this.expandedGroups.contains(strGroup)) {
+                iHeight += groups.get(strGroup).size() * UiKit.dp(this, 70.0f);
+            }
+        }
+        int iMax = (int) (getResources().getDisplayMetrics().heightPixels * 0.5f);
+        return Math.max(UiKit.dp(this, 150.0f), Math.min(iHeight, iMax));
+    }
+
+    /** 内容高度跟着展开状态走，否则展开一组后新内容全在视野外 */
+    private void syncRulesHeight() {
+        if (this.rulesScroll == null) {
+            return;
+        }
+        ViewGroup.LayoutParams layoutParams = this.rulesScroll.getLayoutParams();
+        int iHeight = rulesSheetHeight();
+        if (layoutParams.height != iHeight) {
+            layoutParams.height = iHeight;
+            this.rulesScroll.setLayoutParams(layoutParams);
+        }
+    }
+
+    /** 重画规则列表。弹层没开时 rulesBox 为 null，直接返回 */
+    private void fillRules() {
+        LinearLayout linearLayoutBox = this.rulesBox;
+        if (linearLayoutBox == null) {
+            return;
+        }
+        linearLayoutBox.removeAllViews();
+        if (this.rules.rules.isEmpty()) {
+            linearLayoutBox.addView(hintCard("还没有规则。在「最近记录」里点一条，可以直接给某个页面或整个应用建规则。"));
+            syncRulesHeight();
+            return;
+        }
+
+        HashMap<String, List<Rules.Rule>> groups = new HashMap<String, List<Rules.Rule>>();
+        List<String> order = ruleGroupOrder(groups);
+
+        View viewAnchor = null;
+        for (String strGroup : order) {
+            List<Rules.Rule> list = groups.get(strGroup);
+            boolean zOpen = this.expandedGroups.contains(strGroup);
+            View viewHeader = groupHeader(strGroup, list.size(), zOpen);
+            linearLayoutBox.addView(viewHeader);
+            if (strGroup.equals(this.scrollGroup)) {
+                viewAnchor = viewHeader;
+            }
+            // 收起时整组不铺出来，只留标题行 —— 几十条规则平铺没人滑得动
+            if (!zOpen) {
+                continue;
+            }
+            LinearLayout linearLayoutCard = cardBox();
+            boolean z = true;
+            for (Rules.Rule rule : list) {
+                if (!z) {
+                    linearLayoutCard.addView(UiKit.divider(this, 68.0f));
+                }
+                linearLayoutCard.addView(ruleRow(rule));
+                z = false;
+            }
+            // 整组停用时压暗，一眼能看出这批现在不生效
+            if (!this.rules.groupEnabled(strGroup)) {
+                linearLayoutCard.setAlpha(0.45f);
+            }
+            linearLayoutBox.addView(linearLayoutCard);
+        }
+        syncRulesHeight();
+
+        // 收起一组之后，视野还停在原来那半截，把这一组的标题拉回顶部
+        if (viewAnchor != null) {
+            final View viewTarget = viewAnchor;
+            this.scrollGroup = null;
+            viewTarget.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (MainActivity.this.rulesScroll == null) {
+                        return;
+                    }
+                    MainActivity.this.rulesScroll.smoothScrollTo(0, viewTarget.getTop());
+                }
+            });
+        }
+    }
+
+    /**
+     * 分组标题行：三角 + 名字 + 条数，导入组右边带开关。整行可点，点一下展开或收起。
+     * 自定义组没有开关 —— 它没有「整批来源」的概念，逐条删就是了。
+     */
+    private View groupHeader(final String strGroup, int iCount, boolean zOpen) {
+        final LinearLayout linearLayoutRow = UiKit.row(this);
+        linearLayoutRow.setPadding(UiKit.dp(this, 4.0f), UiKit.dp(this, 14.0f), UiKit.dp(this, 4.0f), UiKit.dp(this, 6.0f));
+        boolean zEnabled = this.rules.groupEnabled(strGroup);
+        String strName = strGroup.isEmpty() ? "自定义" : strGroup;
+
+        // 收起时三角朝右，展开时转成朝下，和列表是否铺出来一致
+        Glyph glyph = new Glyph(this, Glyph.CHEVRON, zEnabled ? UiKit.INK2 : UiKit.INK3);
+        glyph.setRotation(zOpen ? 90.0f : 0.0f);
+        LinearLayout.LayoutParams layoutParamsChevron = new LinearLayout.LayoutParams(
+                UiKit.dp(this, 14.0f), UiKit.dp(this, 14.0f));
+        layoutParamsChevron.rightMargin = UiKit.dp(this, 4.0f);
+        layoutParamsChevron.gravity = 16;
+        linearLayoutRow.addView(glyph, layoutParamsChevron);
+
+        TextView textViewName = UiKit.text(this, strName, 12.5f,
+                zEnabled ? UiKit.INK2 : UiKit.INK3, true);
+        textViewName.setSingleLine(true);
+        textViewName.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        linearLayoutRow.addView(textViewName, new LinearLayout.LayoutParams(0, -2, 1.0f));
+
+        TextView textViewCount = UiKit.text(this, iCount + " 条", 11.5f, UiKit.INK3, false);
+        textViewCount.setPadding(UiKit.dp(this, 8.0f), 0, UiKit.dp(this, 2.0f), 0);
+        linearLayoutRow.addView(textViewCount);
+
+        // 导入组可以改名：「导入规则3」改成「贴吧跳转」这种，几十组里才认得出
+        if (!strGroup.isEmpty()) {
+            TextView textViewRename = UiKit.text(this, "改名", 11.5f, UiKit.ACCENT, false);
+            textViewRename.setPadding(UiKit.dp(this, 10.0f), UiKit.dp(this, 6.0f),
+                    UiKit.dp(this, 6.0f), UiKit.dp(this, 6.0f));
+            textViewRename.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    renameGroupDialog(strGroup);
+                }
+            });
+            linearLayoutRow.addView(textViewRename);
+        }
+
+        // 整行可点：手指落点比 13dp 的三角好找多了
+        linearLayoutRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                if (MainActivity.this.expandedGroups.contains(strGroup)) {
+                    MainActivity.this.expandedGroups.remove(strGroup);
+                } else {
+                    MainActivity.this.expandedGroups.add(strGroup);
+                }
+                MainActivity.this.scrollGroup = strGroup;
+                MainActivity.this.fillRules();
+            }
+        });
+
+        if (strGroup.isEmpty()) {
+            return linearLayoutRow;
+        }
+
+        Toggle toggle = new Toggle(this);
+        toggle.setChecked(zEnabled, false);
+        toggle.setOnChangeListener(new Toggle.Listener() {
+            @Override
+            public void onChange(boolean z) {
+                RulesRepo.setGroupEnabled(MainActivity.this, strGroup, z);
+                MainActivity.this.rules = RulesRepo.load(MainActivity.this);
+                // 等开关的滑动动画走完再重建列表，否则点了看不到反馈
+                linearLayoutRow.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        MainActivity.this.refresh();
+                    }
+                }, 160L);
+            }
+        });
+        LinearLayout.LayoutParams layoutParamsToggle = new LinearLayout.LayoutParams(
+                UiKit.dp(this, 52.0f), UiKit.dp(this, 40.0f));
+        layoutParamsToggle.leftMargin = UiKit.dp(this, 6.0f);
+        linearLayoutRow.addView(toggle, layoutParamsToggle);
+        return linearLayoutRow;
+    }
+
+    /** 给导入组改名：规则一条都不动，只换组名，整组开关和展开状态跟着走 */
+    private void renameGroupDialog(final String strOld) {
+        final EditText editText = new EditText(this);
+        editText.setText(strOld);
+        editText.setSelection(strOld.length());
+        editText.setSingleLine(true);
+        editText.setTextSize(15.0f);
+        editText.setTextColor(UiKit.INK);
+        editText.setHint("分组名");
+        editText.setHintTextColor(UiKit.INK3);
+        editText.setBackground(UiKit.tonal(this, 14.0f, UiKit.mix(UiKit.CARD, UiKit.INK, 0.06f)));
+        editText.setPadding(UiKit.dp(this, 14.0f), UiKit.dp(this, 12.0f),
+                UiKit.dp(this, 14.0f), UiKit.dp(this, 12.0f));
+
+        LinearLayout linearLayoutColumn = UiKit.column(this);
+        int iPad = UiKit.dp(this, 18.0f);
+        linearLayoutColumn.setPadding(iPad, 0, iPad, UiKit.dp(this, 4.0f));
+        linearLayoutColumn.addView(editText, new LinearLayout.LayoutParams(-1, -2));
+        TextView textViewHint = UiKit.text(this, "只改这一组的名字，规则内容不动；整组开关的状态会跟着新名字走。",
+                11.5f, UiKit.INK3, false);
+        textViewHint.setPadding(0, UiKit.dp(this, 10.0f), 0, 0);
+        linearLayoutColumn.addView(textViewHint);
+
+        final Sheet sheet = Sheet.make(this, "重命名分组", "改完在规则页按新名字显示");
+        sheet.content(linearLayoutColumn);
+        sheet.buttons("取消", null, "保存", new Runnable() {
+            @Override
+            public void run() {
+                String strInput = editText.getText().toString().trim();
+                if (strInput.isEmpty()) {
+                    toast("名字不能为空");
+                    return;
+                }
+                // 标题行放得下的长度，太长会被截成省略号
+                final String strNew = strInput.length() > 24 ? strInput.substring(0, 24) : strInput;
+                if (strNew.equals(strOld)) {
+                    return;
+                }
+                if ("自定义".equals(strNew)) {
+                    toast("「自定义」是手动建的规则那一组，换个名字吧");
+                    return;
+                }
+                if (MainActivity.this.rules.hasGroup(strNew)) {
+                    toast("已经有叫「" + strNew + "」的分组了");
+                    return;
+                }
+                RulesRepo.renameGroup(MainActivity.this, strOld, strNew);
+                MainActivity.this.rules = RulesRepo.load(MainActivity.this);
+                if (MainActivity.this.expandedGroups.remove(strOld)) {
+                    MainActivity.this.expandedGroups.add(strNew);
+                }
+                MainActivity.this.refresh();
+                toast("已改名为「" + strNew + "」");
+            }
+        });
+        sheet.show();
+        // 改名总得打字，直接把键盘顶上来
+        editText.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT);
+                    }
+                } catch (Throwable unused) {
+                }
+            }
+        }, 180L);
+    }
+
     /** 提交名单：mode = "caller"（放行） / "deny"（黑名单），同一应用互斥，后设的赢 */
     private void commitList(boolean deny) {
         String strMode = deny ? "deny" : "caller";
@@ -1664,24 +2221,13 @@ public class MainActivity extends Activity {
         if (this.denySub != null) {
             this.denySub.setText("已屏蔽 " + this.rules.denyCallerPackages.size() + " 个应用的全部跳转");
         }
-        if (this.ruleCountView != null) {
-            this.ruleCountView.setText(this.rules.rules.isEmpty() ? "暂无" : this.rules.rules.size() + " 条");
+        if (this.ruleSub != null) {
+            this.ruleSub.setText(this.rules.rules.isEmpty()
+                    ? "未设置，跳转一律走确认框"
+                    : "已设置 " + this.rules.rules.size() + " 条");
         }
-        this.rulesBox.removeAllViews();
-        if (this.rules.rules.isEmpty()) {
-            this.rulesBox.addView(hintCard("还没有规则。点下面「最近记录」里的一条，可以直接给某个页面或整个应用建规则。"));
-        } else {
-            LinearLayout linearLayoutCard = cardBox();
-            boolean z = true;
-            for (Rules.Rule rule : this.rules.rules) {
-                if (!z) {
-                    linearLayoutCard.addView(UiKit.divider(this, 68.0f));
-                }
-                linearLayoutCard.addView(ruleRow(rule));
-                z = false;
-            }
-            this.rulesBox.addView(linearLayoutCard);
-        }
+        // 规则页没打开时 rulesBox 是空的，fillRules 直接返回
+        fillRules();
         this.logBox.removeAllViews();
         List<String[]> listTailLog = RulesRepo.tailLog(this, 30);
         if (listTailLog.isEmpty()) {

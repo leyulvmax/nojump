@@ -14,6 +14,7 @@ RES_XML_TYPE = 0x0003
 RES_XML_START_ELEMENT_TYPE = 0x0102
 ATTR_SIZE = 20
 TYPE_INT_COLOR_ARGB8 = 0x1C
+TYPE_REFERENCE = 0x01
 
 
 def _walk_attrs(buf):
@@ -62,6 +63,8 @@ def patch_icon(data, paths, colors):
     rest = bytearray(data[rest_off:])
 
     # 2) 换 fillColor：按出现顺序对应 底 / 盾牌 / 盾内图形
+    #    值可以写 ARGB 整数，也可以写 "ref:0x0106003a" 引用系统资源
+    #    （莫奈取色就是引用 @android:color/system_accent1_* 让系统按壁纸给色）
     order = 0
     for _elem, a, name_idx in _walk_attrs(rest):
         if strs[name_idx] != "fillColor":
@@ -70,9 +73,14 @@ def patch_icon(data, paths, colors):
             break
         struct.pack_into("<I", rest, a + 8, 0xFFFFFFFF)  # rawValue：没有原始字符串（0 会指向池里的第一条）
         rest[a + 12] = 8                                # typedValue.size
-        rest[a + 14] = 0
-        rest[a + 15] = TYPE_INT_COLOR_ARGB8
-        struct.pack_into("<I", rest, a + 16, colors[order] & 0xFFFFFFFF)
+        rest[a + 14] = 0                                # res0
+        value = colors[order]
+        if isinstance(value, str) and value.startswith("ref:"):
+            rest[a + 15] = TYPE_REFERENCE
+            struct.pack_into("<I", rest, a + 16, int(value[4:], 16))
+        else:
+            rest[a + 15] = TYPE_INT_COLOR_ARGB8
+            struct.pack_into("<I", rest, a + 16, value & 0xFFFFFFFF)
         order += 1
     assert order == len(colors), "fillColor 只改了 %d 个" % order
 
