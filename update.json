@@ -1,6 +1,7 @@
 {
-  "versionCode": 10801,
-  "versionName": "1.8.1",
-  "url": "https://gitee.com/leyulvmax/appjump/releases",
-  "note": "新增规则导出 / 导入；导入为合并，不覆盖已有条目"
+  "versionCode": 10802,
+  "versionName": "1.8.2",
+  "url": "https://github.com/leyulvmax/nojump/releases",
+  "urlAlt": "https://gitee.com/leyulvmax/appjump/releases",
+  "note": "修复：装包跳转经确认后目标应用读不到文件；更新检查默认先走 GitHub，连不上自动切备用源"
 }

@@ -335,7 +335,8 @@ public class MainActivity extends Activity {
                         }
                         setUpdateSub(updateSubtitle());
                         if (result.hasUpdate) {
-                            promptUpdate(result.latestCode, result.latestName, result.note, result.url);
+                            promptUpdate(result.latestCode, result.latestName, result.note,
+                                    result.url, result.urlAlt);
                         }
                     }
                 });
@@ -349,7 +350,8 @@ public class MainActivity extends Activity {
      * 每次打开 App 都会问一次（点「稍后」不记账）；同一次打开里只问一次，
      * 免得缓存弹一张、联网回来又弹一张。
      */
-    private void promptUpdate(final int code, String name, String note, final String url) {
+    private void promptUpdate(final int code, String name, String note, final String url,
+                              final String urlAlt) {
         if (this.updatePrompted || isFinishing()) {
             return;
         }
@@ -361,6 +363,22 @@ public class MainActivity extends Activity {
         boxParams.leftMargin = UiKit.dp(this, 18.0f);
         boxParams.rightMargin = UiKit.dp(this, 18.0f);
         column.addView(updateNoteCard(note), boxParams);
+        // GitHub 在国内经常打不开：备用下载不放按钮行（只有两个位置），
+        // 做成卡片下面的一行小字，够用又不抢主按钮的注意力
+        if (urlAlt != null && urlAlt.length() > 0) {
+            TextView alt = UiKit.text(this, "GitHub 打不开？走备用下载页", 11.5f, UiKit.INK3, false);
+            alt.setPadding(UiKit.dp(this, 18.0f), UiKit.dp(this, 4.0f),
+                    UiKit.dp(this, 18.0f), UiKit.dp(this, 4.0f));
+            alt.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    if (!openUrl(urlAlt)) {
+                        toast("打不开备用下载页");
+                    }
+                }
+            });
+            column.addView(alt, new LinearLayout.LayoutParams(-1, -2));
+        }
 
         Sheet sheet = Sheet.make(this, "发现新版本 v" + version,
                 "当前 v" + versionName() + " · 覆盖安装即可，规则和名单都不会丢");

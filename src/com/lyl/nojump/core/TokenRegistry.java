@@ -22,8 +22,21 @@ public final class TokenRegistry {
         public final Object request;
         public final String targetPkg;
         public final long ts;
+        /**
+         * 拦截那一刻的调用方身份。
+         *
+         * 不能等到重放时再从快照里读：Request 的几个 uid 字段在部分 ROM 上是 final，
+         * 快照复制不过来，读出来就是默认值 -1；而 -1 在系统里的含义是「用 Binder 身份」，
+         * 也就是「跳转拦截」自己（1000 号之外的普通 uid），URI 授权校验必然
+         * SecurityException。所以拦截时就把能用的值记下来，重放时原样写回。
+         */
+        public final int callingUid;
+        public final int callingPid;
+        public final int realUid;
+        public final int realPid;
 
-        Entry(Object request, Intent intent, String str, String str2, String str3, boolean z, long j) {
+        Entry(Object request, Intent intent, String str, String str2, String str3, boolean z, long j,
+              int i, int i2, int i3, int i4) {
             this.request = request;
             this.intent = intent;
             this.callerPkg = str;
@@ -31,6 +44,10 @@ public final class TokenRegistry {
             this.host = str3;
             this.hasResult = z;
             this.ts = j;
+            this.callingUid = i;
+            this.callingPid = i2;
+            this.realUid = i3;
+            this.realPid = i4;
         }
     }
 
@@ -67,7 +84,8 @@ public final class TokenRegistry {
     }
 
     public static String put(Object request, Intent intent, String callerPkg, String targetPkg,
-                             String host, boolean hasResult) {
+                             String host, boolean hasResult,
+                             int callingUid, int callingPid, int realUid, int realPid) {
         String strSubstring;
         LinkedHashMap<String, Entry> linkedHashMap = MAP;
         synchronized (linkedHashMap) {
@@ -80,7 +98,8 @@ public final class TokenRegistry {
                 }
             }
             strSubstring = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
-            linkedHashMap.put(strSubstring, new Entry(request, intent, callerPkg, targetPkg, host, hasResult, System.currentTimeMillis()));
+            linkedHashMap.put(strSubstring, new Entry(request, intent, callerPkg, targetPkg, host, hasResult,
+                    System.currentTimeMillis(), callingUid, callingPid, realUid, realPid));
         }
         return strSubstring;
     }

@@ -21,6 +21,7 @@ public final class Req {
     private static Field fIntent;
     private static Field fLaunchFlags;
     private static Field fRealCallingUid;
+    private static Field fRealCallingPid;
     private static Field fRequest;
     private static Field fRequestCode;
     private static Field fResolveInfo;
@@ -50,6 +51,7 @@ public final class Req {
             fCaller = findField(type, "caller", "mCaller");
             fCallingUid = findField(type, "callingUid", "mCallingUid");
             fRealCallingUid = findField(type, "realCallingUid", "mRealCallingUid");
+            fRealCallingPid = findField(type, "realCallingPid", "mRealCallingPid");
             fCallingPid = findField(type, "callingPid", "mCallingPid");
             fCallingPackage = findField(type, "callingPackage", "mCallingPackage");
             fResultTo = findField(type, "resultTo", "mResultTo");
@@ -208,6 +210,33 @@ public final class Req {
      */
     public static int realCallingUid(Object obj) {
         return intOf(fRealCallingUid, obj, -1);
+    }
+
+    public static int realCallingPid(Object obj) {
+        return intOf(fRealCallingPid, obj, -1);
+    }
+
+    /**
+     * 恢复「真正发起这次启动的那个 uid/pid」。
+     *
+     * 系统做 URI 授权校验时用的是 realCallingUid，不是 callingUid，也不是 Binder 身份——
+     * 只把 callingUid 换回原应用，校验仍然会拿我们自己的 uid 去问文件提供者要权限，
+     * 于是 {@code SecurityException: UID xxxx does not have permission to content://...}，
+     * 目标应用起来了却读不到文件（装 APK 报「无法获取内容提供者」就是这一条）。
+     */
+    public static void setRealCalling(Object obj, int i, int i2) {
+        try {
+            if (fRealCallingUid != null && i > 0) {
+                fRealCallingUid.set(obj, Integer.valueOf(i));
+            }
+        } catch (Throwable unused) {
+        }
+        try {
+            if (fRealCallingPid != null && i2 > 0) {
+                fRealCallingPid.set(obj, Integer.valueOf(i2));
+            }
+        } catch (Throwable unused2) {
+        }
     }
 
     public static void clearResultContext(Object obj) {

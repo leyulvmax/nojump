@@ -363,6 +363,20 @@ public final class StarterHook {
                     Req.clearIntentCreator(objRequest);
                     // 线程身份也换成原始调用方，让系统里所有「谁在启动」的判断与请求本身一致
                     StarterHook.impersonate(objRequest);
+                    // 但 URI 授权校验读的是 Request.realCallingUid —— 这一跳原本记在 Bridge 头上，
+                    // 只换 callingUid 不够：系统会拿「跳转拦截」的 uid 去问文件提供者要转授权，
+                    // 直接 SecurityException，目标应用起来了却读不到 content://（装包报「无法获取内容提供者」）。
+                    // 身份一定要用「拦截时记下的那一份」显式写回去。
+                    // 快照里的 uid 可能是 -1（字段复制不过去），而 -1 在系统里表示「用 Binder 身份」，
+                    // 也就是重放这次调用的我们 —— URI 授权校验随即 SecurityException。
+                    Req.setCallingUid(objRequest, entry.callingUid, entry.callerPkg);
+                    Req.setCallingPid(objRequest, entry.callingPid);
+                    Req.setRealCalling(objRequest,
+                            entry.realUid > 0 ? entry.realUid : entry.callingUid,
+                            entry.realPid > 0 ? entry.realPid : entry.callingPid);
+                    Diag.log("重放身份 caller=" + entry.callerPkg + " uid=" + entry.callingUid
+                            + " pid=" + entry.callingPid + " real=" + entry.realUid
+                            + "/" + entry.realPid + " binder=" + Binder.getCallingUid());
                     if (entry.hasResult && Req.resultToObj(objRequest) == null) {
                         // 原请求是 for-result，但接收方没还原上：上游必然等不到结果
                         Diag.log("放行警告：for-result 请求的 resultTo 未恢复 " + entry.callerPkg + " -> " + entry.targetPkg);
@@ -372,6 +386,12 @@ public final class StarterHook {
                     return false;
                 }
                 Req.setIntent(objRequest, Req.replayIntent(entry.intent));
+                // 整份请求没还原成功，至少把调用方身份写回去，URI 授权校验还要用它
+                Req.setCallingUid(objRequest, entry.callingUid, entry.callerPkg);
+                Req.setCallingPid(objRequest, entry.callingPid);
+                Req.setRealCalling(objRequest,
+                        entry.realUid > 0 ? entry.realUid : entry.callingUid,
+                        entry.realPid > 0 ? entry.realPid : entry.callingPid);
                 LogSink.info("放行 " + entry.callerPkg + " -> " + entry.targetPkg + " (仅恢复 Intent 兜底)");
                 return false;
             }
@@ -500,8 +520,29 @@ public final class StarterHook {
             LogSink.info("快照失败，直接放行 " + strCallingPackage + " -> " + decisionDecide.targetPkg);
             return false;
         }
+        // 拦截这一刻的调用方身份，连同快照一起存下来。
+        // 重放时才去读快照里的 uid 是不可靠的：Request 的 uid 字段在有些 ROM 上是 final，
+        // 复制不过来就是 -1，而 -1 在系统里等于「用 Binder 身份」，也就是我们自己。
+        int uidRecord = iCallingUidOrBinder;
+        int pidRecord = Req.callingPid(objRequest);
+        if (pidRecord <= 0) {
+            try {
+                pidRecord = Binder.getCallingPid();
+            } catch (Throwable unused) {
+                pidRecord = -1;
+            }
+        }
+        int realUidRecord = Req.realCallingUid(objRequest);
+        int realPidRecord = Req.realCallingPid(objRequest);
+        if (realUidRecord <= 0) {
+            realUidRecord = uidRecord;
+        }
+        if (realPidRecord <= 0) {
+            realPidRecord = pidRecord;
+        }
         String strToken = TokenRegistry.put(objSnapshot, new Intent(intent), strCallingPackage,
-                decisionDecide.targetPkg, decisionDecide.host, z);
+                decisionDecide.targetPkg, decisionDecide.host, z,
+                uidRecord, pidRecord, realUidRecord, realPidRecord);
         Intent intentBuildConfirm = Router.buildConfirm(strToken, decisionDecide, strCallingPackage, decisionDecide.targetPkg, decisionDecide.host, dataOf(intent), z, iRequestCode);
         if (intentBuildConfirm == null) {
             return false;

@@ -21,11 +21,15 @@ import org.json.JSONObject;
 public final class UpdateChecker {
 
     /**
-     * 更新清单地址。把 CHANGE_ME 换成你自己的仓库/对象存储路径即可。
-     * 部署一个内容如下的 JSON 就行：
-     * {"versionCode":10800,"versionName":"1.8.0","url":"下载页地址","note":"修了什么"}
+     * 更新清单地址，按顺序尝试，第一个成功就用它。
+     *
+     * 主源在 GitHub；国内直连 github 的两个域名经常连不上，所以后面跟了 jsDelivr
+     * （它镜像 GitHub、国内一般能通），最后才是 Gitee 的旧地址兜底。
+     * 三个地址放的是同一份 update.json，谁先回来听谁的。
      */
     private static final String[] URLS = {
+            "https://raw.githubusercontent.com/leyulvmax/nojump/main/update.json",
+            "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@main/update.json",
             "https://gitee.com/leyulvmax/appjump/raw/master/update.json",
     };
 
@@ -34,6 +38,7 @@ public final class UpdateChecker {
     private static final String K_CODE = "latest_code";
     private static final String K_NAME = "latest_name";
     private static final String K_URL = "latest_url";
+    private static final String K_URL_ALT = "latest_url_alt";
     private static final String K_NOTE = "latest_note";
 
     /**
@@ -58,6 +63,8 @@ public final class UpdateChecker {
         public int latestCode;
         public String latestName = "";
         public String url = "";
+        /** 备用下载页（国内打不开 GitHub 时用），空表示没有 */
+        public String urlAlt = "";
         public String note = "";
         public String error = "";
 
@@ -129,6 +136,16 @@ public final class UpdateChecker {
     public static String cachedNote(Context ctx) {
         try {
             String s = sp(ctx).getString(K_NOTE, "");
+            return s == null ? "" : s;
+        } catch (Throwable unused) {
+            return "";
+        }
+    }
+
+    /** 备用下载页（Gitee），没配就是空串 */
+    public static String cachedUrlAlt(Context ctx) {
+        try {
+            String s = sp(ctx).getString(K_URL_ALT, "");
             return s == null ? "" : s;
         } catch (Throwable unused) {
             return "";
@@ -235,6 +252,7 @@ public final class UpdateChecker {
         r.latestCode = o.optInt("versionCode", 0);
         r.latestName = o.optString("versionName", "");
         r.url = o.optString("url", "");
+        r.urlAlt = o.optString("urlAlt", "");
         r.note = o.optString("note", "");
         r.hasUpdate = r.latestCode > 0 && r.latestCode > myVersionCode(ctx);
         return r;
@@ -247,6 +265,7 @@ public final class UpdateChecker {
                     .putInt(K_CODE, r.latestCode)
                     .putString(K_NAME, r.latestName)
                     .putString(K_URL, r.url)
+                    .putString(K_URL_ALT, r.urlAlt)
                     .putString(K_NOTE, r.note)
                     .apply();
         } catch (Throwable unused) {
