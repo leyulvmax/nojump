@@ -1,7 +1,7 @@
 {
-  "versionCode": 10802,
-  "versionName": "1.8.2",
+  "versionCode": 10803,
+  "versionName": "1.8.3",
   "url": "https://github.com/leyulvmax/nojump/releases",
   "urlAlt": "https://gitee.com/leyulvmax/appjump/releases",
-  "note": "修复：装包跳转经确认后目标应用读不到文件；更新检查默认先走 GitHub，连不上自动切备用源"
+  "note": "临时测试：验证备用下载链接那一行，测完就回退"
 }
