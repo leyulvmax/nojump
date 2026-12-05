@@ -4,3 +4,7 @@ build/
 .idea/
 local.properties
 tmp/
+test/out/
+test/flowout/
+test/reqout/
+test/stub/

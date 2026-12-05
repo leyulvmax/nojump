@@ -14,7 +14,8 @@
 
 | 版本 | 说明 | 下载 |
 |---|---|---|
-| **v1.8.7** | 最新版 · 商店跳转可拦 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [jsDelivr 直链](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.7/nojump-1.8.7.apk) |
+| **v1.8.8** | 最新版 · 小程序不再闪白、不必拒绝两次 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [jsDelivr 直链](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.8/nojump-1.8.8.apk) |
+| v1.8.7 | 商店跳转可拦 | [nojump-1.8.7.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.7/nojump-1.8.7.apk) |
 | v1.8.6 | 小程序唤起拦截 | [nojump-1.8.6.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.6/nojump-1.8.6.apk) |
 | v1.8.5 | 竞态修复 | [nojump-1.8.5.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.5/nojump-1.8.5.apk) |
 | v1.8.4 | 修复清任务跳转漏拦 | [nojump-1.8.4.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.4/nojump-1.8.4.apk) |
@@ -94,6 +95,18 @@
 ---
 
 ## 更新说明
+
+### v1.8.8
+
+这一版全在小程序这条链路上：闪一下微信、得拒绝两次、存了规则还问，三个毛病其实是同一段时序引起的。
+
+- **不必再拒绝两次**：外部唤起小程序时，微信会在两条通道里二选一 —— 冷启动走 `launching.AppBrandLaunchProxyUI`，已经有进程时走 `ipc.AppBrandProcessProxyUI`。页面级规则以前按全类名精确匹配，第一次点「仅相同目标页面」只对其中一条生效，下回微信换了通道就又问一遍。现在这些代理页和容器页统一折成 `com.tencent.mm.plugin.appbrand.*`，一次保存对所有通道生效；升级时会自动把老配置里那两条重复规则合并成一条。
+- **确认框弹出前不再闪白**：以前微信的透明中转页 `WXBizEntryActivity` 被当成「应用内部跳转」直接放行，这一跳会把微信任务提到前台，于是先闪一下白（或微信加载页），七八十毫秒后我们的卡片才盖上来。现在小程序判定窗口内，中转页、`LauncherUI`、容器页一起挡，你做决定之前微信一个窗口都不露；确认框自身的遮罩也改成第一帧就已压暗。
+- **「保存为规则」之后仍然弹**：来源包拿不到时，规则会写成「微信 → 微信」，而判定只按真实发起方去查，这条永远不命中。现在两个都查，页面级优先。
+- **点支付宝广告不再一声不响跳过去**：以前只要目标是支付宝就整段放行（怕付款被打断），可支付宝对外只有一个通用入口 `alipays://platformapi/startapp`，广告、生活号、小程序、扫一扫全走它 —— 波点音乐那条广告就是这么进支付宝的。现在只放行「扫一扫 / 付款码」（`saId=10000007`、`alipayqr://`），其余照常询问；实测付款没被弹窗打断，广告则被拦下。被问的那次会把完整链接记进诊断，方便核对参数。
+- **规则页、诊断记录页改成整页二级界面**：和白名单 / 黑名单共用同一套页面框架（右滑入、返回即退出、顶部右上角放动作）。规则页不再按组数估高度，展开几组都能正常滚动；诊断页的筛选标签改为横向滚动，原先末尾的「异常」会被裁掉；点一条记录是叠在诊断页上的第三层，返回逐层退。
+- **诊断能看出规则为什么没命中**：规则查询以前在进程内只记第一次，反馈里最想看的那一跳反倒没有。现在按「来源 + 目标 + 页面 + 结果」分组记录，日志里直接能看到查了什么、命中没有。
+- 小修：清空诊断记录后会回读刷新，不再出现「清完不知道有没有生效」。
 
 ### v1.8.7
 
@@ -224,10 +237,10 @@ git push github v1.8.2
 
 ```json
 {
-  "versionCode": 10807,
-  "versionName": "1.8.7",
+  "versionCode": 10808,
+  "versionName": "1.8.8",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.7/nojump-1.8.7.apk",
+  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.8/nojump-1.8.8.apk",
   "note": "本次改了什么"
 }
 ```
@@ -244,7 +257,7 @@ https://gitee.com/leyulvmax/appjump/raw/master/update.json
 
 `versionCode` 比当前安装的大才会提示更新。`urlAlt` 是备用下载地址（可以直接给 APK 直链），弹窗里会多出一行「GitHub 打不开？走备用下载页」。
 
-备用直链用 jsDelivr 并**钉在 tag 上**（`@v1.8.7`）而不是 `@main`：jsDelivr 对分支有缓存，换版本后可能还发旧包；tag 是不可变的，指哪打哪。Gitee 那份停在 1.8.2，只当最后一道兜底 —— 它永远不会再报「有新版本」，不会造成误提示。
+备用直链用 jsDelivr 并**钉在 tag 上**（`@v1.8.8`）而不是 `@main`：jsDelivr 对分支有缓存，换版本后可能还发旧包；tag 是不可变的，指哪打哪。Gitee 那份停在 1.8.2，只当最后一道兜底 —— 它永远不会再报「有新版本」，不会造成误提示。
 
 ---
 

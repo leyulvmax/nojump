@@ -1,7 +1,7 @@
 {
-  "versionCode": 10807,
-  "versionName": "1.8.7",
+  "versionCode": 10808,
+  "versionName": "1.8.8",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.7/nojump-1.8.7.apk",
-  "note": "补上商店跳转：谷歌广告直接甩 Play 商店现在也会问一句；最近记录分成「其他应用 / 系统应用」两栏，系统应用照旧放行但留痕；小程序「记住选择」真正生效；白名单 / 黑名单改成二级页面，勾选的自动置顶；诊断模式改为常开"
+  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.8/nojump-1.8.8.apk",
+  "note": "小程序链路三处修正：确认框弹出前不再闪一下微信；页面级规则一次保存对所有代理页生效，不用再拒绝两次；「保存为规则」后不再重复询问。支付宝广告不再静默跳转，只放行扫一扫与付款码。规则页与诊断记录页改成整页二级界面。"
 }

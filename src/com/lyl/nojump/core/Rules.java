@@ -1,6 +1,7 @@
 package com.lyl.nojump.core;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import org.json.JSONArray;
@@ -147,7 +148,7 @@ public class Rules {
     }
 
     /** 这份配置的身份：老版本（<4）读到后会自动补齐下面的系统应用例外 */
-    public static final int VERSION = 7;
+    public static final int VERSION = 8;
 
     /**
      * 把 Intent 里的 className 补成全类名。
@@ -176,6 +177,51 @@ public class Rules {
      * "*.WXEntryActivity" / "com.tencent.mm.*"  前缀/后缀通配
      * "WXEntryActivity" 只写短名，按末段比
      */
+    /**
+     * 微信小程序的「代理页 / 容器页」都归成同一类页面。
+     *
+     * 外部唤起小程序时，微信会在两条通道里二选一：冷启动走 launching.AppBrandLaunchProxyUI，
+     * 已经有进程时走 ipc.AppBrandProcessProxyUI，容器又是 ui.AppBrandUI00/01。它们的类名不同、
+     * 意义完全一样（都是「打开某个小程序」）。以前页面级规则按全类名精确匹配，用户点「仅相同
+     * 目标页面」保存，下一次微信换了条通道就又不命中 —— 表现为「得拒绝两次才不再问」。
+     */
+    private static final String WX_APPBRAND_PREFIX = "com.tencent.mm.plugin.appbrand.";
+
+    /**
+     * v8 迁移：小程序页面级规则并成一条。
+     *
+     * 1.8.7 之前按全类名精确匹配，同一个诉求会存出两条（LaunchProxyUI / ProcessProxyUI），
+     * 用户得「拒绝两次」才不再被问。这里折成 com.tencent.mm.plugin.appbrand.*，
+     * 同一 src / dst / host / 方向只留一条。
+     */
+    static void collapseAppBrandRules(List<Rule> list) {
+        HashMap<String, Rule> map = new HashMap<String, Rule>();
+        ArrayList<Rule> out = new ArrayList<Rule>();
+        for (Rule rule : list) {
+            String strCanon = canonicalAct(rule.act);
+            if (strCanon == null || strCanon.equals(rule.act)) {
+                out.add(rule);
+                continue;
+            }
+            rule.act = strCanon;
+            if (map.containsKey(rule.key())) {
+                continue;
+            }
+            map.put(rule.key(), rule);
+            out.add(rule);
+        }
+        list.clear();
+        list.addAll(out);
+    }
+
+    /** 把小程序内部页面折成一个通配 act，其它页面原样返回 */
+    public static String canonicalAct(String str) {
+        if (str == null || !str.startsWith(WX_APPBRAND_PREFIX)) {
+            return str;
+        }
+        return WX_APPBRAND_PREFIX + "*";
+    }
+
     public static boolean actMatches(String str, String str2) {
         if (str == null || str.isEmpty() || "*".equals(str)) {
             return true;
@@ -206,6 +252,9 @@ public class Rules {
         }
         if ("*".equals(str)) {
             return "整个应用";
+        }
+        if ((WX_APPBRAND_PREFIX + "*").equals(str)) {
+            return "微信小程序";
         }
         int iLastIndexOf = str.lastIndexOf('.');
         return iLastIndexOf >= 0 ? str.substring(iLastIndexOf + 1) : str;
@@ -345,6 +394,10 @@ public class Rules {
                     }
                 }
             }
+            // v8：小程序页面的重复规则合并（见 collapseAppBrandRules）
+            if (iOptInt < 8) {
+                collapseAppBrandRules(rulesDefaults.rules);
+            }
         } catch (Exception unused) {
         }
         return rulesDefaults;
@@ -415,16 +468,19 @@ public class Rules {
         if (str3 == null || str3.isEmpty()) {
             return null;
         }
+        String strNow = canonicalAct(str3);
         String strWild = null;
         for (Rule rule : this.rules) {
             if (!rule.isActRule() || !groupEnabled(rule.group)) {
                 continue;
             }
-            if (!Rule.eq(rule.src, str) || !Rule.eq(rule.dst, str2) || !Rule.eqHost(rule.host, str4) || !actMatches(rule.act, str3)) {
+            if (!Rule.eq(rule.src, str) || !Rule.eq(rule.dst, str2) || !Rule.eqHost(rule.host, str4)
+                    || !actMatches(canonicalAct(rule.act), strNow)) {
                 continue;
             }
             String strDecision = rule.allow ? "rule:allow" : "rule:block";
-            if (rule.act.indexOf('*') < 0) {
+            // 「具体」= 全类名精确，或者小程序那种被折成一类的通配；这两类都先命中先返回
+            if (rule.act.indexOf('*') < 0 || rule.act.startsWith(WX_APPBRAND_PREFIX)) {
                 return strDecision;
             }
             if (strWild == null) {

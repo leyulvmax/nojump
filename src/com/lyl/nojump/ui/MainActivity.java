@@ -116,8 +116,6 @@ public class MainActivity extends Activity {
     private final TextView[] tabTexts = new TextView[4];
     private LinearLayout bar;
     private FrameLayout root;
-    /** 名单二级页：整页盖住主界面，返回键先关它 */
-    private LinearLayout appListPage;
     private int tab = TAB_HOME;
     private int animGen;
     /** 首次进入的 onResume 紧跟在 onCreate 之后，数据刚拉过，不必再来一次 */
@@ -874,7 +872,8 @@ public class MainActivity extends Activity {
         navCard(linearLayoutCardDiag, Glyph.LIST, UiKit.ACCENT, "诊断记录", "看某次跳转进没进 Hook、被什么条件过滤", new View.OnClickListener() {
             @Override
             public void onClick(View view) {
-                DiagSheet.open(MainActivity.this);
+                DiagPage.open(MainActivity.this, MainActivity.this.root,
+                        MainActivity.this.insetTop, MainActivity.this.insetBottom);
             }
         });
         linearLayout.addView(linearLayoutCardDiag);
@@ -1482,8 +1481,8 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (this.appListPage != null) {
-            closeAppList();
+        // 二级页可能叠着（诊断 → 详情），一层层退
+        if (SubPage.closeTop(this.root)) {
             return;
         }
         if (this.donateOpen) {
@@ -1491,6 +1490,19 @@ public class MainActivity extends Activity {
             return;
         }
         super.onBackPressed();
+    }
+
+    /** 诊断详情要往同一棵树上再叠一层，给它宿主和三块安全区 */
+    FrameLayout rootView() {
+        return this.root;
+    }
+
+    int insetTop() {
+        return this.insetTop;
+    }
+
+    int insetBottom() {
+        return this.insetBottom;
     }
 
     private String deviceName() {
@@ -1697,44 +1709,23 @@ public class MainActivity extends Activity {
         return result;
     }
 
-    /** 名单二级页：全屏、从右滑入。返回即丢弃，右上角「保存」才提交 */
+    /** 名单二级页：返回即丢弃，右上角「保存」才提交 */
     private void showAppList(final boolean deny) {
         this.pending.clear();
         this.pending.addAll(deny ? this.rules.denyCallerPackages : this.rules.allowCallerPackages);
         final AppAdapter appAdapter = new AppAdapter();
 
-        final LinearLayout page = UiKit.column(this);
-        page.setBackgroundColor(UiKit.BG);
-        page.setClickable(true);
-        page.setPadding(0, this.insetTop, 0, this.insetBottom);
-
-        // 顶栏：返回 / 标题 / 保存
-        LinearLayout bar = UiKit.row(this);
-        bar.setMinimumHeight(UiKit.dp(this, 54.0f));
-        bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        bar.setPadding(UiKit.dp(this, 14.0f), 0, UiKit.dp(this, 14.0f), 0);
-        FrameLayout back = new FrameLayout(this);
-        back.setBackground(UiKit.ripple(UiKit.tonal(this, 20.0f, 0), UiKit.alpha(UiKit.INK, 0.06f)));
-        Glyph glyphBack = new Glyph(this, Glyph.CHEVRON, UiKit.INK);
-        glyphBack.setScaleX(-1.0f);
-        back.addView(glyphBack, new FrameLayout.LayoutParams(UiKit.dp(this, 19.0f), UiKit.dp(this, 19.0f), 17));
-        LinearLayout.LayoutParams layoutParamsBack = new LinearLayout.LayoutParams(UiKit.dp(this, 40.0f), UiKit.dp(this, 40.0f));
-        layoutParamsBack.rightMargin = UiKit.dp(this, 12.0f);
-        bar.addView(back, layoutParamsBack);
-        bar.addView(UiKit.text(this, deny ? "黑名单" : "白名单", 20.0f, UiKit.INK, true),
-                new LinearLayout.LayoutParams(0, -2, 1.0f));
-        TextView saveView = UiKit.text(this, "保存", 14.5f, UiKit.ACCENT, true);
-        saveView.setPadding(UiKit.dp(this, 14.0f), UiKit.dp(this, 9.0f), UiKit.dp(this, 4.0f), UiKit.dp(this, 9.0f));
-        bar.addView(saveView);
-        page.addView(bar, new LinearLayout.LayoutParams(-1, -2));
-
-        TextView subtitle = UiKit.text(this,
-                deny ? "这些应用发起的跳转一律直接拦掉，不再询问" : "这些应用发起跳转时不弹确认，直接放行",
-                12.5f, UiKit.INK3, false);
-        LinearLayout.LayoutParams layoutParamsSub = new LinearLayout.LayoutParams(-1, -2);
-        layoutParamsSub.leftMargin = UiKit.dp(this, 24.0f);
-        layoutParamsSub.rightMargin = UiKit.dp(this, 24.0f);
-        page.addView(subtitle, layoutParamsSub);
+        final SubPage page = SubPage.open(this, this.root, this.insetTop, this.insetBottom,
+                deny ? "黑名单" : "白名单",
+                deny ? "这些应用发起的跳转一律直接拦掉，不再询问" : "这些应用发起跳转时不弹确认，直接放行");
+        page.action("保存", UiKit.ACCENT, true, new Runnable() {
+            @Override
+            public void run() {
+                commitList(deny);
+                page.close();
+            }
+        });
+        LinearLayout box = page.body();
 
         // 搜索框
         LinearLayout linearLayoutSearch = UiKit.row(this);
@@ -1757,13 +1748,13 @@ public class MainActivity extends Activity {
         layoutParamsBox.leftMargin = UiKit.dp(this, 18.0f);
         layoutParamsBox.rightMargin = UiKit.dp(this, 18.0f);
         layoutParamsBox.topMargin = UiKit.dp(this, 12.0f);
-        page.addView(linearLayoutSearch, layoutParamsBox);
+        box.addView(linearLayoutSearch, layoutParamsBox);
 
         final TextView countView = UiKit.text(this, "", 11.5f, UiKit.INK3, false);
         LinearLayout.LayoutParams layoutParamsCount = new LinearLayout.LayoutParams(-1, -2);
         layoutParamsCount.leftMargin = UiKit.dp(this, 24.0f);
         layoutParamsCount.topMargin = UiKit.dp(this, 9.0f);
-        page.addView(countView, layoutParamsCount);
+        box.addView(countView, layoutParamsCount);
 
         final ListView listView = new ListView(this);
         listView.setDivider(null);
@@ -1779,28 +1770,10 @@ public class MainActivity extends Activity {
         FrameLayout listBox = new FrameLayout(this);
         listBox.addView(listView, new FrameLayout.LayoutParams(-1, -1));
         listBox.addView(loadingView, new FrameLayout.LayoutParams(-1, -1));
-        page.addView(listBox, new LinearLayout.LayoutParams(-1, 0, 1.0f));
+        box.addView(listBox, new LinearLayout.LayoutParams(-1, 0, 1.0f));
 
-        this.appListPage = page;
-        this.root.addView(page, new FrameLayout.LayoutParams(-1, -1));
-        page.setTranslationX(getResources().getDisplayMetrics().widthPixels);
-        page.animate().translationX(0.0f).setDuration(220L)
-                .setInterpolator(new DecelerateInterpolator()).start();
         appAdapter.attach(countView, listView);
 
-        back.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                closeAppList();
-            }
-        });
-        saveView.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                commitList(deny);
-                closeAppList();
-            }
-        });
         editText.addTextChangedListener(new TextWatcher() {
             @Override
             public void afterTextChanged(Editable editable) {
@@ -1832,26 +1805,6 @@ public class MainActivity extends Activity {
         }, "app-list").start();
     }
 
-    /** 关掉名单二级页：右滑出去再摘掉，摘完把引用清空（返回键靠它判断） */
-    private void closeAppList() {
-        final LinearLayout page = this.appListPage;
-        if (page == null) {
-            return;
-        }
-        this.appListPage = null;
-        hideKeyboard();
-        page.animate().cancel();
-        page.animate().translationX(getResources().getDisplayMetrics().widthPixels).alpha(0.5f)
-                .setDuration(190L).setInterpolator(new DecelerateInterpolator(1.7f)).start();
-        new Handler(getMainLooper()).postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                if (MainActivity.this.appListPage == null) {
-                    MainActivity.this.root.removeView(page);
-                }
-            }
-        }, 190L);
-    }
 
     /** 收起输入法：二级页被摘掉时焦点先丢，个别 ROM 不会自动收 */
     private void hideKeyboard() {
@@ -2092,25 +2045,27 @@ public class MainActivity extends Activity {
             toast("这条记录没有目标应用，无法建规则");
             return;
         }
-        final boolean zHasAct = str3 != null && !str3.isEmpty();
+        // 小程序那一堆代理页/容器页折成一类，和确认框里存出来的规则保持一致
+        final String strAct = Rules.canonicalAct(str3);
+        final boolean zHasAct = strAct != null && !strAct.isEmpty();
         LinearLayout linearLayoutColumn = UiKit.column(this);
         int iDp = UiKit.dp(this, 18.0f);
         linearLayoutColumn.setPadding(iDp, 0, iDp, UiKit.dp(this, 4.0f));
         Sheet sheet = Sheet.make(this, shortName(str) + "  →  " + shortName(str2),
-                zHasAct ? "目标页面 · " + Rules.shortAct(str3) : "这条记录没有具体页面，只能按整个应用建规则");
+                zHasAct ? "目标页面 · " + Rules.shortAct(strAct) : "这条记录没有具体页面，只能按整个应用建规则");
 
         if (zHasAct) {
-            linearLayoutColumn.addView(optionRow(Glyph.PAGE, "只拦这个页面", Rules.shortAct(str3), UiKit.DANGER, new Runnable() {
+            linearLayoutColumn.addView(optionRow(Glyph.PAGE, "只拦这个页面", Rules.shortAct(strAct), UiKit.DANGER, new Runnable() {
                 @Override
                 public void run() {
-                    applyRule(str, str2, str3, false);
+                    applyRule(str, str2, strAct, false);
                 }
             }));
             linearLayoutColumn.addView(UiKit.divider(this, 14.0f));
-            linearLayoutColumn.addView(optionRow(Glyph.PAGE, "只放行这个页面", Rules.shortAct(str3), UiKit.OK, new Runnable() {
+            linearLayoutColumn.addView(optionRow(Glyph.PAGE, "只放行这个页面", Rules.shortAct(strAct), UiKit.OK, new Runnable() {
                 @Override
                 public void run() {
-                    applyRule(str, str2, str3, true);
+                    applyRule(str, str2, strAct, true);
                 }
             }));
             linearLayoutColumn.addView(UiKit.divider(this, 14.0f));
@@ -2150,10 +2105,11 @@ public class MainActivity extends Activity {
     }
 
     private void applyRule(String str, String str2, String str3, boolean z) {
-        RulesRepo.addRule(this, str, str2, "*", str3, z);
+        String strAct = Rules.canonicalAct(str3);
+        RulesRepo.addRule(this, str, str2, "*", strAct, z);
         this.rules = RulesRepo.load(this);
         refresh();
-        toast("已保存：" + ("*".equals(str3) ? "整个应用" : Rules.shortAct(str3)) + (z ? " 放行" : " 拦截"));
+        toast("已保存：" + ("*".equals(strAct) ? "整个应用" : Rules.shortAct(strAct)) + (z ? " 放行" : " 拦截"));
     }
 
     private void showAllowList() {
@@ -2165,33 +2121,35 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * 规则二级页。规则条数可以很多，平铺在功能页会把「最近记录」顶到很下面，
-     * 滑半天看不到。整页搬进弹层，底栏仍然只有 4 个 tab。
+     * 规则页：整页二级界面，组可折叠。规则条数可以很多，平铺在功能页会把「最近记录」
+     * 顶到很下面，所以整页搬进来，底栏仍然只有 4 个 tab。
      */
     private void showRules() {
+        final SubPage page = SubPage.open(this, this.root, this.insetTop, this.insetBottom, "规则",
+                "点组名展开或收起；导入的规则按文件名分组，可以整组关掉");
+
         LinearLayout linearLayoutColumn = UiKit.column(this);
         int iDp = UiKit.dp(this, 18.0f);
-        linearLayoutColumn.setPadding(iDp, 0, iDp, UiKit.dp(this, 4.0f));
+        linearLayoutColumn.setPadding(iDp, UiKit.dp(this, 8.0f), iDp, UiKit.dp(this, 18.0f));
         this.rulesBox = linearLayoutColumn;
         this.scrollGroup = null;
-        fillRules();
 
-        Sheet sheet = Sheet.make(this, "规则",
-                "点组名展开或收起；导入的规则按文件名分组，可以整组关掉");
-        // 不给上限的话 ScrollView 会跟着内容一起长，规则一多整张卡片顶出屏幕还滑不动。
-        // 高度按「组标题 + 已展开组的条数」估，封顶半屏：收起时卡片就只有几行组名那么高。
-        sheet.content(linearLayoutColumn, rulesSheetHeight());
-        this.rulesScroll = sheet.scroll();
-        sheet.buttons("关闭", null, null, null);
-        sheet.setOnDismissListener(new DialogInterface.OnDismissListener() {
+        ScrollView scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
+        scrollView.setClipToPadding(false);
+        scrollView.addView(linearLayoutColumn, new ScrollView.LayoutParams(-1, -2));
+        page.body().addView(scrollView, new LinearLayout.LayoutParams(-1, 0, 1.0f));
+        this.rulesScroll = scrollView;
+
+        fillRules();
+        page.onClose(new Runnable() {
             @Override
-            public void onDismiss(DialogInterface dialogInterface) {
-                // 弹层关掉后旧容器还在内存里，refresh 不能继续往里塞控件
+            public void run() {
+                // 页面摘掉后旧容器还在内存里，refresh 不能继续往里塞控件
                 MainActivity.this.rulesBox = null;
                 MainActivity.this.rulesScroll = null;
             }
         });
-        sheet.show();
     }
 
     /** 按「来源」归堆：空串是手动建的「自定义」，其余是导入时按文件名起的组 */
@@ -2213,36 +2171,6 @@ public class MainActivity extends Activity {
         return order;
     }
 
-    /**
-     * 规则弹层的高度：组标题估 58dp，展开的组再按条数加 70dp，封顶半屏。
-     * 全收起时就是几条组名那么高，展开一组也不会把卡片撑出屏幕。
-     */
-    private int rulesSheetHeight() {
-        HashMap<String, List<Rules.Rule>> groups = new HashMap<String, List<Rules.Rule>>();
-        List<String> order = ruleGroupOrder(groups);
-        int iHeight = UiKit.dp(this, 16.0f);
-        for (String strGroup : order) {
-            iHeight += UiKit.dp(this, 58.0f);
-            if (this.expandedGroups.contains(strGroup)) {
-                iHeight += groups.get(strGroup).size() * UiKit.dp(this, 70.0f);
-            }
-        }
-        int iMax = (int) (getResources().getDisplayMetrics().heightPixels * 0.5f);
-        return Math.max(UiKit.dp(this, 150.0f), Math.min(iHeight, iMax));
-    }
-
-    /** 内容高度跟着展开状态走，否则展开一组后新内容全在视野外 */
-    private void syncRulesHeight() {
-        if (this.rulesScroll == null) {
-            return;
-        }
-        ViewGroup.LayoutParams layoutParams = this.rulesScroll.getLayoutParams();
-        int iHeight = rulesSheetHeight();
-        if (layoutParams.height != iHeight) {
-            layoutParams.height = iHeight;
-            this.rulesScroll.setLayoutParams(layoutParams);
-        }
-    }
 
     /** 重画规则列表。弹层没开时 rulesBox 为 null，直接返回 */
     private void fillRules() {
@@ -2253,7 +2181,6 @@ public class MainActivity extends Activity {
         linearLayoutBox.removeAllViews();
         if (this.rules.rules.isEmpty()) {
             linearLayoutBox.addView(hintCard("还没有规则。在「最近记录」里点一条，可以直接给某个页面或整个应用建规则。"));
-            syncRulesHeight();
             return;
         }
 
@@ -2288,7 +2215,6 @@ public class MainActivity extends Activity {
             }
             linearLayoutBox.addView(linearLayoutCard);
         }
-        syncRulesHeight();
 
         // 收起一组之后，视野还停在原来那半截，把这一组的标题拉回顶部
         if (viewAnchor != null) {

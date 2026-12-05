@@ -16,11 +16,62 @@ public final class Engine {
     private Engine() {
     }
 
+    /**
+     * 支付宝这一跳是不是在「收钱」。
+     *
+     * 以前只要目标包是支付宝就整段放行，理由是「付款来回别打断」。可支付宝对外只暴露一个通用
+     * 入口 {@code alipays://platformapi/startapp}：广告、生活号、小程序、扫一扫全都走它 ——
+     * 于是点广告一声不响进支付宝，和商店那条是同一个毛病。
+     *
+     * 免确认只留「扫一扫 / 付款码」一条：{@code saId=10000007} 或 {@code alipayqr://}。
+     * <p>
+     * {@code appId=20000067} 以前也被当成收银台（App 支付确实用它），但实测波点音乐里的
+     * 广告唤起支付宝用的就是 {@code alipays://platformapi/startapp?appId=20000067} ——
+     * 放行它等于广告照样静默跳支付宝，所以不再作为判据。付款那次多弹一次确认，点「允许」
+     * 后照常跳到收银台，流程不会断。
+     * <p>
+     * 其余一律按普通跨应用跳转处理，该问就问；被问的那次会把完整链接记进诊断，
+     * 方便再遇到「点广告直接进支付宝」时看真实参数。
+     */
+    private static boolean isAlipayCashier(Intent intent) {
+        try {
+            return isAlipayCashierUri(intent == null ? null : intent.getDataString());
+        } catch (Throwable unused) {
+            return false;
+        }
+    }
+
+    /** 纯字符串判据，方便在 JVM 里测（Intent 在本地跑不了） */
+    static boolean isAlipayCashierUri(String strData) {
+        if (strData == null) {
+            return false;
+        }
+        return hasParam(strData, "saId=10000007") || strData.startsWith("alipayqr://");
+    }
+
+    /** 参数必须整段相等：appId=200000670 不是收银台 */
+    private static boolean hasParam(String strData, String strPair) {
+        int i = strData.indexOf(strPair);
+        if (i < 0) {
+            return false;
+        }
+        int iEnd = i + strPair.length();
+        return iEnd >= strData.length() || strData.charAt(iEnd) == '&' || strData.charAt(iEnd) == '#' || strData.charAt(iEnd) == '/';
+    }
+
     private static Decision checkPayment(Rules rules, Intent intent, String str, String str2, String str3) {
         long jCurrentTimeMillis = System.currentTimeMillis();
         if (rules.aliPkg != null && rules.aliPkg.equals(str2)) {
-            rememberPay(str, str2, jCurrentTimeMillis);
-            return Decision.allow("pay:alipay", str2, str3);
+            if (isAlipayCashier(intent)) {
+                rememberPay(str, str2, jCurrentTimeMillis);
+                return Decision.allow("pay:alipay", str2, str3);
+            }
+            // 不是收银台：把具体链接记一行，下次再有人反馈「点广告直接进支付宝」，
+            // 能直接看出广告用的是哪个 appId，不用猜。
+            String strData = intent == null ? null : intent.getDataString();
+            if (Diag.first("alipay-ad:" + strData)) {
+                Diag.log("alipay not cashier: caller=" + str + " data=" + strData);
+            }
         }
         if (rules.wxPkg != null && rules.wxPkg.equals(str2) && intent.getIntExtra("_wxapi_command_type", -1) == rules.wxPayCmd) {
             rememberPay(str, str2, jCurrentTimeMillis);
@@ -124,16 +175,28 @@ public final class Engine {
             // 「记住选择」写出来的规则，src 是真实发起方（虎牙、波点……），而这一跳的 caller
             // 是微信自己。照 caller 查规则永远查不到，用户点了「以后都拒绝」还是会被一次次地问。
             // 所以用 AppBrandWatch 记下的发起方去查；页面级规则优先于包级规则。
+            //
+            // 但发起方不一定拿得到：微信自己被 PendingIntent / 自己的 IPC 唤起时，
+            // ActivityStarter 这一层根本看不到外部应用，AppBrandWatch 是空的，弹框上写的
+            // 就是「微信」。这时候用户点「记住」，规则就存在 微信 → 微信 名下。以前这里
+            // 只查发起方，于是这条规则永远查不到 —— 用户眼里就是「存了规则还一直问」。
+            // 现在两个都查：先真实发起方，再 caller 自己。
             String strOrigin = AppBrandWatch.recent();
-            if (strOrigin != null && !strOrigin.equals(packageName)) {
-                String strOriginRule = rules.findActRule(strOrigin, packageName, strProxyAct, strHost);
-                if (strOriginRule == null) {
-                    strOriginRule = rules.findRule(strOrigin, packageName, strHost);
+            String[] strSrcs = (strOrigin != null && !strOrigin.equals(packageName))
+                    ? new String[]{strOrigin, str}
+                    : new String[]{str};
+            for (String strSrc : strSrcs) {
+                if (strSrc == null || strSrc.length() == 0) {
+                    continue;
                 }
-                if ("rule:block".equals(strOriginRule)) {
+                String strSrcRule = rules.findActRule(strSrc, packageName, strProxyAct, strHost);
+                if (strSrcRule == null) {
+                    strSrcRule = rules.findRule(strSrc, packageName, strHost);
+                }
+                if ("rule:block".equals(strSrcRule)) {
                     return Decision.block("appbrand-rule-block", packageName, strHost, strProxyAct);
                 }
-                if ("rule:allow".equals(strOriginRule)) {
+                if ("rule:allow".equals(strSrcRule)) {
                     return Decision.allow("appbrand-rule-allow", packageName, strHost, strProxyAct);
                 }
             }
@@ -152,6 +215,18 @@ public final class Engine {
             // 用户点「允许」时重放的是通道 A 的原始请求，那条的 caller 是外部应用，
             // 不会进这个分支；重放前 AppBrandWatch 会被清空，所以微信随后的正常启动不受影响。
             if (AppBrandWatch.recent() != null && isWechatLauncher(intent)) {
+                return Decision.block("appbrand-wakeup", packageName, null);
+            }
+            // 更狠的一条：微信收到外部指令后，除了把主界面拽起来，还可能直接起小程序容器
+            // （AppBrandUI00/01）。这一步同样是「微信 → 微信」，走 same-app 就放掉了，
+            // 用户看到的就是「确认框闪一下就进了小程序」。所以判定窗口内连容器一起挡。
+            //
+            // WXBizEntryActivity 也要一起挡：它是外部指令进来后的中转页，实测里
+            // 「波点 → LauncherUI」被规则挡掉之后，紧接着就是「微信 → WXBizEntryActivity」
+            // 走 same-app 放行 —— 这一跳会把微信的任务整体提到前台，用户先看到一下白屏，
+            // 80ms 后我们的确认框才盖上来。挡掉它，微信在用户做决定之前一个窗口都不会露。
+            if (AppBrandWatch.recent() != null
+                    && (isWechatLauncher(intent) || isAppBrandContainer(intent) || isWechatBizEntry(intent))) {
                 return Decision.block("appbrand-wakeup", packageName, null);
             }
             return Decision.allow("same-app", packageName, null);
@@ -211,8 +286,14 @@ public final class Engine {
         // 于是带 URI 授权的跳转（分享文件、装 APK、相机→相册）明明写了拦截规则
         // 还是照样弹窗 —— 弹窗里点「以后都拒绝」等于没生效。
         String strFindRule = rules.findRule(str, packageName, strHostOf);
-        if (Diag.first("rule lookup")) {
-            Diag.log("rule lookup: src=" + str + " dst=" + packageName + " host=" + strHostOf + " n=" + rules.rules.size() + " hit=" + strFindRule);
+        // 以前这里按「进程内只记一次」去重，于是反馈里最想看的那个现场永远不出现：
+        // 用户说「加了规则还是弹」，日志里既看不到查了没查、也看不到 src / act 对不对。
+        // 改成按「src + 目标 + 页面 + 结果」这一组去重：同一组合只记一行，不同组合都记，
+        // 日志量仍然有上限，但一次跳转到底查了什么、命中没有，一眼能看出来。
+        String strLookupKey = "rule:" + str + ">" + packageName + "@" + strAct + "=" + strFindRule;
+        if (Diag.first(strLookupKey)) {
+            Diag.log("rule lookup: src=" + str + " dst=" + packageName + " act=" + strAct
+                    + " host=" + strHostOf + " n=" + rules.rules.size() + " hit=" + strFindRule);
         }
         if ("rule:allow".equals(strFindRule)) {
             return Decision.allow("rule-allow", packageName, strHostOf);
@@ -491,9 +572,45 @@ public final class Engine {
         }
     }
 
-    /** weixin://dl/business/... 或 weixin://dl/businessPay —— 小程序跳转专用 */
-    private static boolean isMiniProgramUri(android.net.Uri uri) {
+    /**
+     * 小程序容器页（AppBrandUI00 / AppBrandUI01 / AppBrandUI1 …）。
+     *
+     * 外部指令进来后，微信不一定先走 ProxyUI：如果小程序容器已经在后台，它会直接
+     * 起一个 AppBrandUI* 把界面显示出来。这一跳调用方仍是 com.tencent.mm，
+     * 只看 same-app 会整段放掉，用户那边的观感就是「弹了确认框，同时小程序已打开」。
+     */
+    private static boolean isAppBrandContainer(Intent intent) {
         try {
+            ComponentName component = intent == null ? null : intent.getComponent();
+            String className = component == null ? null : component.getClassName();
+            return className != null
+                    && className.contains("plugin.appbrand.ui.AppBrandUI");
+        } catch (Throwable unused) {
+            return false;
+        }
+    }
+
+    /**
+     * 微信的中转页（com.tencent.mm.plugin.base.stub.WXBizEntryActivity）。
+     *
+     * 外部 app 用 weixin:// 协议拉小程序时，这一跳本身不带 data（参数在 extras 里），
+     * 所以识别不了内容，只能认类名。它一旦起来就会把微信的任务整个提到前台，
+     * 用户看到的就是「先闪一下微信，再弹我们的框」。
+     */
+    private static boolean isWechatBizEntry(Intent intent) {
+        try {
+            ComponentName component = intent == null ? null : intent.getComponent();
+            String className = component == null ? null : component.getClassName();
+            return className != null
+                    && className.contains("plugin.base.stub.")
+                    && className.endsWith("BizEntryActivity");
+        } catch (Throwable unused) {
+            return false;
+        }
+    }
+
+    /** weixin://dl/business/... 或 weixin://dl/businessPay —— 小程序跳转专用 */
+    private static boolean isMiniProgramUri(android.net.Uri uri) {        try {
             if (uri == null) {
                 return false;
             }

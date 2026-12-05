@@ -804,6 +804,10 @@ public class ConfirmActivity extends Activity {
             return;
         }
         this.sheet.setTranslationY(iHeight + UiKit.dp(this, 16.0f));
+        // 遮罩先压到一个中间值再淡入到底：窗口的第一帧画出来时，底下还是用户刚才那个页面
+        // （广告落地页往往是白的），从 0 开始淡入就会先露一帧白。先给 0.55 再补到 1，
+        // 观感仍是淡入，但第一帧就已经是「压暗的旧页面」，不会闪。
+        this.scrim.setAlpha(0.55f);
         this.sheet.animate().translationY(0.0f).setDuration(IN_MS).setInterpolator(EASE_IN).start();
         this.scrim.animate().alpha(1.0f).setDuration(IN_MS - 60).start();
     }
@@ -943,7 +947,8 @@ public class ConfirmActivity extends Activity {
     /** 规则粒度：具体目标页面 or 整个应用 */
     private String scopeAct() {
         if (this.scope == SCOPE_PAGE && this.act != null && this.act.length() > 0) {
-            return this.act;
+            // 小程序那一堆代理页/容器页意义相同，存成一个通配，微信换通道也不会漏
+            return com.lyl.nojump.core.Rules.canonicalAct(this.act);
         }
         return "*";
     }

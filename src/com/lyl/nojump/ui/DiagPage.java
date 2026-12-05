@@ -2,7 +2,11 @@ package com.lyl.nojump.ui;
 
 import android.app.Activity;
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -19,42 +23,39 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 诊断记录页。
+ * 诊断记录页（二级界面）。
  *
- * 做成弹层而不是独立 Activity：这个包的清单是二进制重打包的，新增组件要动 AXML，
- * 而弹层在视觉上就是一个独立页面，又不会和「最近记录」混在一起 —— 需求要的两点都满足。
+ * 这个包的清单是二进制重打包的，新增组件要动 AXML，所以二级页都是同一棵 View 树里的子层；
+ * 视觉上和跳页一致，返回键由宿主统一收。
  *
- * 这里只负责「看」，开关在设置页，写入在 system_server。界面读不到数据就是空列表，
- * 不弹错误 —— 用户装完模块还没重启时本来就是空的。
+ * 这里只负责「看」：写入在 system_server，界面读不到数据就是空列表，不弹错误 ——
+ * 用户装完模块还没重启时本来就是空的。
  */
-public final class DiagSheet {
+public final class DiagPage {
 
-    /** 一次最多读这么多条，够看一轮复现，又不会把弹层撑爆 */
+    /** 一次最多读这么多条，够看一轮复现，又不会把页面撑爆 */
     private static final int MAX_ROWS = 800;
 
     private static final String[] FILTER_NAMES = {"全部", "未解析", "已放行", "已阻止", "已询问", "被过滤", "异常"};
     private static final String[] FILTER_KEYS = {"all", "unresolved", "allow", "block", "ask", "filtered", "error"};
 
-    private DiagSheet() {
+    private DiagPage() {
     }
 
-    public static void open(final Activity act) {
-        final List<DiagReader.Item> all = DiagReader.tail(act, MAX_ROWS);
-        final long[] meta = DiagReader.meta(act);
-        final String[] cur = new String[]{"all"};
+    public static void open(final Activity act, final FrameLayout root, final int iTop, final int iBottom) {
+        final SubPage page = SubPage.open(act, root, iTop, iBottom, "诊断记录",
+                "跳转 Hook 的捕获、解析、过滤和决策过程。");
 
-        Sheet sheet = Sheet.make(act, "诊断记录", "跳转 Hook 的捕获、解析、过滤和决策过程。");
         LinearLayout box = UiKit.column(act);
+        int iSide = UiKit.dp(act, 18.0f);
+        box.setPadding(iSide, UiKit.dp(act, 8.0f), iSide, UiKit.dp(act, 24.0f));
 
         // 状态行：条数 / 丢弃 / 最近
+        final TextView statusView = UiKit.text(act, "", 12.5f, UiKit.INK2, false);
         LinearLayout status = UiKit.column(act);
         status.setBackground(UiKit.card(act, 18.0f));
         status.setPadding(UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f), UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f));
-        long lastTs = meta[2] > 0 ? meta[2] : (all.isEmpty() ? 0 : all.get(all.size() - 1).t);
-        String statusText = "事件 " + (meta[0] > 0 ? meta[0] : all.size()) + " 条"
-                + (meta[1] > 0 ? " · 队列丢弃 " + meta[1] : "")
-                + (lastTs > 0 ? " · 最近 " + new SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(new Date(lastTs)) : " · 暂无记录");
-        status.addView(UiKit.text(act, statusText, 12.5f, UiKit.INK2, false));
+        status.addView(statusView);
         box.addView(status);
 
         // 这句必须常驻：没有记录不等于没有跳转，是这套诊断最容易误读的地方
@@ -69,11 +70,27 @@ public final class DiagSheet {
                 11.5f, UiKit.INK2, false));
         box.addView(warn, warnLp);
 
-        // 筛选
+        // 筛选：7 个标签一行放不下，套横向滚动，别把「异常」裁掉
         LinearLayout bar = UiKit.row(act);
-        bar.setPadding(0, UiKit.dp(act, 12.0f), 0, UiKit.dp(act, 6.0f));
-        final LinearLayout listBox = UiKit.column(act);
+        bar.setPadding(0, UiKit.dp(act, 12.0f), 0, UiKit.dp(act, 4.0f));
+        HorizontalScrollView chipsScroll = new HorizontalScrollView(act);
+        chipsScroll.setHorizontalScrollBarEnabled(false);
+        chipsScroll.setClipToPadding(false);
+        chipsScroll.addView(bar);
+        box.addView(chipsScroll);
 
+        final LinearLayout listBox = UiKit.column(act);
+        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(-1, -2);
+        listLp.topMargin = UiKit.dp(act, 4.0f);
+        box.addView(listBox, listLp);
+
+        ScrollView scrollView = new ScrollView(act);
+        scrollView.setFillViewport(true);
+        scrollView.setClipToPadding(false);
+        scrollView.addView(box, new ScrollView.LayoutParams(-1, -2));
+        page.body().addView(scrollView, new LinearLayout.LayoutParams(-1, 0, 1.0f));
+
+        final String[] cur = new String[]{"all"};
         final List<View> chips = new ArrayList<View>();
         for (int i = 0; i < FILTER_NAMES.length; i++) {
             final String key = FILTER_KEYS[i];
@@ -86,7 +103,7 @@ public final class DiagSheet {
                 public void onClick(View v) {
                     cur[0] = key;
                     paintChips(chips, cur[0]);
-                    fill(act, listBox, all, cur[0]);
+                    fill(act, listBox, DiagReader.tail(act, MAX_ROWS), cur[0]);
                 }
             });
             chips.add(chip);
@@ -94,32 +111,44 @@ public final class DiagSheet {
             lp.rightMargin = UiKit.dp(act, 6.0f);
             bar.addView(chip, lp);
         }
-        box.addView(bar);
-        box.addView(listBox);
-
         paintChips(chips, "all");
-        fill(act, listBox, all, "all");
 
-        ScrollView scroll = sheet.scroll();
-        sheet.content(box, (int) (act.getResources().getDisplayMetrics().heightPixels * 0.74f));
-        // 导出：复用 DiagExport（诊断段已经在里面），清空走 op 通道
-        sheet.buttons("清空", new Runnable() {
+        final Runnable reload = new Runnable() {
+            @Override
+            public void run() {
+                List<DiagReader.Item> all = DiagReader.tail(act, MAX_ROWS);
+                paintStatus(act, statusView, all);
+                fill(act, listBox, all, cur[0]);
+            }
+        };
+        reload.run();
+
+        page.action("清空", UiKit.INK3, false, new Runnable() {
             @Override
             public void run() {
                 RulesRepo.clearDiag(act);
-                diagToast(act, "已清空");
+                toast(act, "已清空");
+                // 清空走的是下发到 system_server 的 op 通道，等它落盘再回读
+                new Handler(Looper.getMainLooper()).postDelayed(reload, 500L);
             }
-        }, "导出日志", new Runnable() {
+        });
+        page.action("导出", UiKit.ACCENT, true, new Runnable() {
             @Override
             public void run() {
                 DiagExport.share(act);
             }
         });
-        sheet.cancelable(true);
-        sheet.show();
     }
 
-    private static void diagToast(Context ctx, String s) {
+    private static void paintStatus(Activity act, TextView view, List<DiagReader.Item> all) {
+        long[] meta = DiagReader.meta(act);
+        long lastTs = meta[2] > 0 ? meta[2] : (all.isEmpty() ? 0 : all.get(all.size() - 1).t);
+        view.setText("事件 " + (meta[0] > 0 ? meta[0] : all.size()) + " 条"
+                + (meta[1] > 0 ? " · 队列丢弃 " + meta[1] : "")
+                + (lastTs > 0 ? " · 最近 " + new SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(new Date(lastTs)) : " · 暂无记录"));
+    }
+
+    private static void toast(Context ctx, String s) {
         try {
             Toast.makeText(ctx, s, Toast.LENGTH_SHORT).show();
         } catch (Throwable unused) {
@@ -277,10 +306,18 @@ public final class DiagSheet {
         return UiKit.INK3;
     }
 
-    /** 详情：字段全展开。这里必须把「能证明什么、不能证明什么」写清楚 */
+    /** 详情：字段全展开，做成盖在诊断页上的第三层，返回就退回列表 */
     private static void detail(final Activity act, final DiagReader.Item it) {
-        Sheet sheet = Sheet.make(act, labelOf(it.ev), it.route());
+        if (!(act instanceof MainActivity)) {
+            return;
+        }
+        MainActivity main = (MainActivity) act;
+        SubPage page = SubPage.open(act, main.rootView(), main.insetTop(), main.insetBottom(),
+                labelOf(it.ev), it.route());
+
         LinearLayout box = UiKit.column(act);
+        int iSide = UiKit.dp(act, 22.0f);
+        box.setPadding(iSide, UiKit.dp(act, 8.0f), iSide, UiKit.dp(act, 24.0f));
         box.addView(kv(act, "时间", new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(new Date(it.t))));
         box.addView(kv(act, "事件", it.ev));
         box.addView(kv(act, "通道", "svc".equals(it.ch) ? "Service（ActiveServices）" : "Activity（ActivityStarter）"));
@@ -306,9 +343,12 @@ public final class DiagSheet {
                 "说明：这条记录只证明「代码执行到了这个阶段」，不证明目标界面已经显示。"
                         + "重放类事件只代表请求已交还系统。",
                 11.0f, UiKit.INK3, false));
-        sheet.content(box, (int) (act.getResources().getDisplayMetrics().heightPixels * 0.6f));
-        sheet.buttons("关闭", null, null, null);
-        sheet.show();
+
+        ScrollView scrollView = new ScrollView(act);
+        scrollView.setFillViewport(true);
+        scrollView.setClipToPadding(false);
+        scrollView.addView(box, new ScrollView.LayoutParams(-1, -2));
+        page.body().addView(scrollView, new LinearLayout.LayoutParams(-1, 0, 1.0f));
     }
 
     private static String joinUri(DiagReader.Item it) {
