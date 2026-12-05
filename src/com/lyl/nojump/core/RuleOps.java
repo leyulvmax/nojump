@@ -134,9 +134,8 @@ public final class RuleOps {
             if (intent.hasExtra(K.EXTRA_OP_WAKEPATH)) {
                 rulesLoadFresh.bypassWakepath = intent.getBooleanExtra(K.EXTRA_OP_WAKEPATH, true);
             }
-            if (intent.hasExtra(K.EXTRA_OP_DIAG)) {
-                rulesLoadFresh.diag = intent.getBooleanExtra(K.EXTRA_OP_DIAG, false);
-            }
+            // 诊断恒开：旧版界面还会下发 EXTRA_OP_DIAG=false，这里不采纳，落盘时写回 true。
+            rulesLoadFresh.diag = true;
             if (intent.hasExtra(K.EXTRA_OP_APPBRAND)) {
                 rulesLoadFresh.askAppBrand = intent.getBooleanExtra(K.EXTRA_OP_APPBRAND, true);
             }

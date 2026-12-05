@@ -120,6 +120,23 @@ public final class Engine {
         // 必须放在 same-app 之前：这些请求的调用方和目标都是 com.tencent.mm，放后面永远走不到。
         if (isAppBrandIntent(intent, packageName, rules.wxPkg)) {
             String strProxyAct = activityOfResolved(intent);
+            String strHost = hostOf(intent);
+            // 「记住选择」写出来的规则，src 是真实发起方（虎牙、波点……），而这一跳的 caller
+            // 是微信自己。照 caller 查规则永远查不到，用户点了「以后都拒绝」还是会被一次次地问。
+            // 所以用 AppBrandWatch 记下的发起方去查；页面级规则优先于包级规则。
+            String strOrigin = AppBrandWatch.recent();
+            if (strOrigin != null && !strOrigin.equals(packageName)) {
+                String strOriginRule = rules.findActRule(strOrigin, packageName, strProxyAct, strHost);
+                if (strOriginRule == null) {
+                    strOriginRule = rules.findRule(strOrigin, packageName, strHost);
+                }
+                if ("rule:block".equals(strOriginRule)) {
+                    return Decision.block("appbrand-rule-block", packageName, strHost, strProxyAct);
+                }
+                if ("rule:allow".equals(strOriginRule)) {
+                    return Decision.allow("appbrand-rule-allow", packageName, strHost, strProxyAct);
+                }
+            }
             if (rules.logOnly) {
                 return Decision.allow("logonly:appbrand", packageName, null, strProxyAct);
             }

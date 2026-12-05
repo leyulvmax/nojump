@@ -273,19 +273,6 @@ public final class RulesRepo {
         send(context, intentOp);
     }
 
-    /** 只改「跳转诊断模式」，其它 flag 保持不动。诊断与 keepLog 无关，不带 keepLog 以外的东西 */
-    public static void setDiag(Context context, boolean z) {
-        Rules rulesLoad = load(context);
-        rulesLoad.diag = z;
-        saveMirror(context, rulesLoad);
-        Intent intentOp = op(K.OP_SET_FLAGS, context);
-        intentOp.putExtra(K.EXTRA_OP_ENABLED, rulesLoad.enabled);
-        intentOp.putExtra(K.EXTRA_OP_LOGONLY, rulesLoad.logOnly);
-        intentOp.putExtra(K.EXTRA_OP_KEEP_LOG, rulesLoad.keepLog);
-        intentOp.putExtra(K.EXTRA_OP_DIAG, z);
-        send(context, intentOp);
-    }
-
     /** 只改「微信小程序唤起确认」，其它 flag 保持不动 */
     public static void setAskAppBrand(Context context, boolean z) {
         Rules rulesLoad = load(context);
@@ -372,7 +359,15 @@ public final class RulesRepo {
         send(context, intent);
     }
 
-    public static List<String[]> tailLog(Context context, int i) {
+    /**
+     * 读最近记录。
+     *
+     * @param systemBucket false = 普通跳转（默认那一栏），true = 系统应用被自动放行的
+     *                     那批（system-app / system-app-uri / system-app-content）。
+     *                     两栏分开取，是因为后者数量大、且大多数时候用户不看，但一旦
+     *                     某个广告落在商店、权限框这类系统应用上，他得能翻到并据此建规则。
+     */
+    public static List<String[]> tailLog(Context context, int i, boolean systemBucket) {
         ArrayList arrayList = new ArrayList();
         String string = null;
         try {
@@ -420,8 +415,11 @@ public final class RulesRepo {
                     if (parsed[1] == null || parsed[1].length() == 0) {
                         continue;
                     }
-                    // 旧记录里还留着「系统应用自动放行」那批，同样没有信息量
-                    if (parsed[5] != null && parsed[5].startsWith("system-app")) {
+                    // 「系统应用自动放行」的那批现在照常落盘，但只进第二栏：
+                    // 混在默认栏里会把真正被拦的跳转顶下去，而它本身恰恰是用户想加规则
+                    // 的线索（广告落到商店、权限框，走的都是这条放行）。
+                    boolean isSystemApp = parsed[5] != null && parsed[5].startsWith("system-app");
+                    if (isSystemApp != systemBucket) {
                         continue;
                     }
                     arrayList.add(parsed);

@@ -38,6 +38,8 @@ public final class DiagBus {
     private static final int QUEUE_CAP = 2048;
     /** 一批最多写这么多条，剩下的下一轮 */
     private static final int BATCH = 64;
+    /** meta.json 的最小重写间隔：界面上的计数晚几秒无感，省下的是一次文件打开 */
+    private static final long META_MS = 5000L;
 
     private static final ArrayBlockingQueue<Ev> QUEUE = new ArrayBlockingQueue<Ev>(QUEUE_CAP);
     private static final AtomicLong DROPPED = new AtomicLong();
@@ -46,6 +48,7 @@ public final class DiagBus {
     private static volatile boolean on = false;
     private static volatile boolean started = false;
     private static volatile long lastTs = 0L;
+    private static volatile long lastMeta = 0L;
     private static final String SID = newSid();
 
     private DiagBus() {
@@ -161,7 +164,9 @@ public final class DiagBus {
         ArrayList<Ev> batch = new ArrayList<Ev>(BATCH);
         while (true) {
             try {
-                Ev first = QUEUE.poll(2L, TimeUnit.SECONDS);
+                // take() 而不是 poll(2s)：空闲时线程真正挂起，一次定时唤醒都没有。
+                // 默认开启后这个线程会伴随整个开机周期，2 秒一次的轮询没必要。
+                Ev first = QUEUE.take();
                 if (first == null) {
                     continue;
                 }
@@ -213,7 +218,13 @@ public final class DiagBus {
                 }
             }
             WRITTEN.addAndGet(batch.size());
-            writeMeta(d);
+            // meta 只是给界面看「写了多少、丢了多少」，没必要每批都重写一遍文件。
+            // 5 秒一次足够，省掉一半的 open/write/close。
+            long now = System.currentTimeMillis();
+            if (now - lastMeta > META_MS) {
+                lastMeta = now;
+                writeMeta(d);
+            }
         } catch (Throwable unused) {
         }
     }

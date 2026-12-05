@@ -64,7 +64,7 @@ public final class DiagSheet {
         LinearLayout.LayoutParams warnLp = new LinearLayout.LayoutParams(-1, -2);
         warnLp.topMargin = UiKit.dp(act, 10.0f);
         warn.addView(UiKit.text(act,
-                "没有记录 ≠ 没有跳转。可能没开诊断、请求没经过 ActivityStarter / Service Hook，"
+                "没有记录 ≠ 没有跳转。可能请求没经过 ActivityStarter / Service Hook，"
                         + "或者写盘失败。微信小程序若只是进程内换页、没有新的 Activity 启动，这里看不到。",
                 11.5f, UiKit.INK2, false));
         box.addView(warn, warnLp);

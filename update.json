@@ -1,7 +1,7 @@
 {
-  "versionCode": 10806,
-  "versionName": "1.8.6",
+  "versionCode": 10807,
+  "versionName": "1.8.7",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.6/nojump-1.8.6.apk",
-  "note": "新增微信小程序唤起拦截：外部应用用小程序链接把你甩进微信时先问一句，不再先闪一下微信加载页；另加跳转诊断模式，能看清每次跳转走的是哪条通道"
+  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.7/nojump-1.8.7.apk",
+  "note": "补上商店跳转：谷歌广告直接甩 Play 商店现在也会问一句；最近记录分成「其他应用 / 系统应用」两栏，系统应用照旧放行但留痕；小程序「记住选择」真正生效；白名单 / 黑名单改成二级页面，勾选的自动置顶；诊断模式改为常开"
 }

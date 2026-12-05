@@ -390,10 +390,10 @@ public final class StarterHook {
                 || "sys-caller".equals(reason) || "sidebar".equals(reason)) {
             return true;
         }
-        // system-app / system-app-content：系统应用被自动放行的分支，记下来只有噪声
-        if (reason != null && reason.startsWith("system-app")) {
-            return true;
-        }
+        // system-app / system-app-content 以前整批不记，理由是「系统应用接力太多，全是噪声」。
+        // 但用户要从记录里发现「原来这个跳转被自动放行了」，不然永远不知道该加哪条规则
+        // （装应用、打开商店、跳权限框，这些正是广告最爱的落地页）。现在照记，噪声交给
+        // 界面分栏挡住：记录页把 system-app* 单独放进第二栏，默认那一栏保持干净。
         // 来源根本拿不到（caller=null / uid=0）：系统内部发起的启动、am/monkey 这类
         // 没有调用身份的启动都长这样。界面上它会被显示成「系统 → XX」，既定位不到，
         // 也建不出能命中的规则，纯噪声。
@@ -830,6 +830,7 @@ public final class StarterHook {
                 // 看到「刚才那次是小程序唤起被拦下的」，否则又是一次「明明拦了却没记录」。
                 && (!decisionDecide.targetPkg.equals(strCallingPackage)
                 || "appbrand-external".equals(decisionDecide.reason)
+                || "appbrand-rule-block".equals(decisionDecide.reason)
                 || "appbrand-wakeup".equals(decisionDecide.reason)) && RuleStore.get().keepLog
                 && !isShellDecision(decisionDecide.reason, strCallingPackage, decisionDecide.targetPkg, iCallingUidOrBinder);
         // 日志里记全类名：界面点一条记录就能直接建「只拦这个页面」的规则

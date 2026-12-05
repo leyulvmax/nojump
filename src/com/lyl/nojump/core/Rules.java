@@ -37,9 +37,14 @@ public class Rules {
      * 跳转诊断模式：把 Hook 捕获、解析、过滤、决策、重放各阶段写成可解析的事件。
      *
      * 与 keepLog 完全正交 —— 它不受「记录拦截日志」影响，也不往 history 里塞东西。
-     * 默认关：关着时热路径只有一次 volatile 读，不构造对象。
+     *
+     * 恒开（1.8.7 起无开关）：绝大多数反馈都是「拦不住」，而这类问题的答案往往就在
+     * 「被哪个条件过滤掉了」这一行里。留个开关让用户关掉，等于让现场证据随手消失，
+     * 等反馈上来时只能让对方再复现一次。
+     * 代价可控 —— 走有界队列异步落盘（1MB 滚动、最多 2MB），空闲时写线程完全挂起，
+     * 热路径只剩一次 volatile 读；配置里的 diag 字段仅为兼容旧版本读写，不参与判定。
      */
-    public boolean diag = false;
+    public boolean diag = true;
     /**
      * 微信小程序唤起确认。
      *
@@ -142,7 +147,7 @@ public class Rules {
     }
 
     /** 这份配置的身份：老版本（<4）读到后会自动补齐下面的系统应用例外 */
-    public static final int VERSION = 6;
+    public static final int VERSION = 7;
 
     /**
      * 把 Intent 里的 className 补成全类名。
@@ -206,14 +211,47 @@ public class Rules {
         return iLastIndexOf >= 0 ? str.substring(iLastIndexOf + 1) : str;
     }
 
+    /**
+     * 主流应用商店的包名。
+     *
+     * 它们全都是系统应用（priv-app 或 system/app），所以只要开着「系统应用自动放行」，
+     * 从任何应用里点广告跳商店都会被静默放过，连记录都没有。这也是「谷歌广告点了
+     * 直接进 Play 商店，拦不住」的根本原因 —— 不是判据写错了，是这个分支根本没执行。
+     */
+    private static final String[] STORE_PKGS = {
+            "com.android.vending",              // Google Play
+            "com.huawei.appmarket",             // 华为应用市场
+            "com.hihonor.appmarket",            // 荣耀
+            "com.bbk.appstore",                 // vivo
+            "com.heytap.market",                // OPPO / 一加 / realme
+            "com.oppo.market",                  // OPPO 旧包名
+            "com.sec.android.app.samsungapps",  // 三星
+            "com.tencent.android.qqdownloader", // 应用宝
+            "com.qihoo.appstore",               // 360
+            "com.baidu.appsearch",              // 百度
+            "com.meizu.mstore",                 // 魅族
+            "com.xiaomi.market",                // 小米
+    };
+
+    /** 把商店补进例外名单，已有的不重复加（defaults 与老配置迁移共用） */
+    private static void addStoreExceptions(List<String> list) {
+        for (String str : STORE_PKGS) {
+            if (!list.contains(str)) {
+                list.add(str);
+            }
+        }
+    }
+
     public static Rules defaults() {
         Rules rules = new Rules();
-        rules.systemAppExceptions.add("com.heytap.market");
+        // 应用商店一律不享受「系统应用自动放行」。它们几乎全是 priv-app，正常判定里会被
+        // 当成系统应用直接放过 —— 而「应用内点广告跳商店」恰恰是最常见的一种跳转，
+        // 之前只单独排除了小米商店，结果是 V2VPN、浏览器、各种小游戏里点广告，
+        // Play 商店一声不响就起来了。这里一次把主流商店全部列进来。
+        addStoreExceptions(rules.systemAppExceptions);
         // 小米「智能服务」：第三方应用通过 msa://deeplink 让它代拉起目标应用，
         // callingUid 是它自己（系统签名），不列进来就会被「系统应用放行」整条跳过。
         rules.systemAppExceptions.add("com.miui.systemAdSolution");
-        // 应用商店不进白名单：从应用内跳商店同样要确认
-        rules.systemAppExceptions.add("com.xiaomi.market");
         rules.allowCallerPackages.add("com.android.intentresolver");
         rules.allowCallerPackages.add("com.coloros.smartsidebar");
         rules.allowCallerPackages.add("com.oplus.smartsidebar");
@@ -242,7 +280,9 @@ public class Rules {
             rulesDefaults.keepLog = jSONObject.optBoolean("keepLog", true);
             rulesDefaults.logExtras = jSONObject.optBoolean("logExtras", false);
             rulesDefaults.bypassWakepath = jSONObject.optBoolean("bypassWakepath", true);
-            rulesDefaults.diag = jSONObject.optBoolean("diag", false);
+            // 诊断模式恒开：1.8.7 起去掉开关，老配置里的 "diag":false 一律忽略。
+            // 用户误关过一次，之后就再也拿不到「哪条规则把人拦了」的现场。
+            rulesDefaults.diag = true;
             rulesDefaults.askAppBrand = jSONObject.optBoolean("askAppBrand", true);
             rulesDefaults.wxPayCmd = jSONObject.optInt("wxPayCmd", 5);
             rulesDefaults.wxPkg = jSONObject.optString("wxPkg", "com.tencent.mm");
@@ -285,12 +325,12 @@ public class Rules {
             // v4 迁移：把「智能服务」「应用商店」补进系统应用例外。
             // 老配置里 systemAppExceptions 是整体覆盖的，不补这两个的话，
             // 智能服务代拉起的跳转会被当成系统应用直接放行，等于没拦。
+            // v7：商店从「只有小米」扩到全套主流商店 —— 已经升到 1.8.6 的用户配置里
+            // 只有小米那一条，不补的话 Play 商店照样静默放行。
             if (iOptInt < VERSION) {
+                addStoreExceptions(rulesDefaults.systemAppExceptions);
                 if (!rulesDefaults.systemAppExceptions.contains("com.miui.systemAdSolution")) {
                     rulesDefaults.systemAppExceptions.add("com.miui.systemAdSolution");
-                }
-                if (!rulesDefaults.systemAppExceptions.contains("com.xiaomi.market")) {
-                    rulesDefaults.systemAppExceptions.add("com.xiaomi.market");
                 }
             }
             JSONArray jSONArrayOptJSONArray = jSONObject.optJSONArray("rules");

@@ -64,14 +64,28 @@ public final class DiagExport {
                 .append(" · 累计处理 ").append(hits).append(" 次\n");
         sb.append("Hook 版本: ").append(HookStatus.ver(ctx)).append('\n');
         sb.append("Root     : ").append(RootShell.available() ? "可用" : "不可用（日志只能读本地镜像）").append('\n');
-        try {
-            sb.append("规则数   : ").append(RuleStore.get().rules.size()).append('\n');
-        } catch (Throwable unused) {
-        }
 
         String diag = readSys(DIAG, null);
         String history = readSys(K.HISTORY, new File(ctx.getFilesDir(), "log.jsonl").getAbsolutePath());
         String rules = readSys(K.RULES, new File(ctx.getFilesDir(), "rules.json").getAbsolutePath());
+
+        // 规则条数只能从系统侧那份文件里数：App 进程没有 root，RuleStore.get() 读不到
+        // /data/system/appjump/rules.json，会回落到内置默认值 —— 之前这里恒等于 0，
+        // 用户明明写了三条规则，导出的日志头上却写着「规则数 0」，白费一轮排查。
+        int ruleCount = -1;
+        if (rules != null && rules.length() > 0) {
+            try {
+                ruleCount = Rules.fromJson(rules).rules.size();
+            } catch (Throwable unused) {
+            }
+        }
+        if (ruleCount < 0) {
+            try {
+                ruleCount = RuleStore.get().rules.size();
+            } catch (Throwable unused2) {
+            }
+        }
+        sb.append("规则数   : ").append(ruleCount < 0 ? "-" : String.valueOf(ruleCount)).append('\n');
 
         section(sb, "诊断日志 diag.txt（尾部 " + DIAG_LINES + " 行）",
                 tail(diag, DIAG_LINES, "未读到：需要授予 root，或模块还没启动过"));
@@ -192,18 +206,12 @@ public final class DiagExport {
         } catch (Throwable unused) {
             return "读取失败";
         }
-        boolean on;
-        try {
-            on = RuleStore.get() != null && RuleStore.get().diag;
-        } catch (Throwable unused) {
-            on = false;
-        }
-        sb.append("诊断模式 : ").append(on ? "开" : "关").append('\n');
+        sb.append("诊断模式 : 常开（1.8.7 起无开关）").append('\n');
         sb.append("事件总数 : ").append(meta[0]).append("  队列丢弃 : ").append(meta[1]).append('\n');
         sb.append("读法     : 有记录只代表执行到了该阶段，不代表目标界面已显示；")
-                .append("无记录不等于没跳转（可能未开启/未经过 Hook/写盘失败）\n\n");
+                .append("无记录不等于没跳转（可能未经过 Hook/写盘失败）\n\n");
         if (items.isEmpty()) {
-            sb.append(on ? "暂无事件（开启后需要触发一次跳转）" : "诊断模式未开启").append('\n');
+            sb.append("暂无事件（需要先触发一次跳转）").append('\n');
             return sb.toString();
         }
         SimpleDateFormat f = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US);

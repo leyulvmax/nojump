@@ -81,9 +81,10 @@ public class MainActivity extends Activity {
     private Toggle sysAppSwitch;
     private Toggle paySwitch;
     private Toggle extrasSwitch;
-    private Toggle diagSwitch;
     private Toggle appBrandSwitch;
     private LinearLayout logBox;
+    /** 记录页当前看哪一栏：0 = 其他应用，1 = 系统应用被自动放行的 */
+    private int logBucket;
     /** 记录默认只铺 5 条：30 条全展开会让整页很长，想看全的点「展开全部」 */
     private boolean logExpanded = false;
     private Rules rules;
@@ -115,6 +116,8 @@ public class MainActivity extends Activity {
     private final TextView[] tabTexts = new TextView[4];
     private LinearLayout bar;
     private FrameLayout root;
+    /** 名单二级页：整页盖住主界面，返回键先关它 */
+    private LinearLayout appListPage;
     private int tab = TAB_HOME;
     private int animGen;
     /** 首次进入的 onResume 紧跟在 onCreate 之后，数据刚拉过，不必再来一次 */
@@ -789,7 +792,7 @@ public class MainActivity extends Activity {
 
         linearLayout.addView(UiKit.section(this, "名单"));
         LinearLayout linearLayoutCard2 = cardBox();
-        navCard(linearLayoutCard2, Glyph.CHECK, UiKit.OK, "放行名单", "这些应用发起跳转时不弹确认", new View.OnClickListener() {
+        navCard(linearLayoutCard2, Glyph.CHECK, UiKit.OK, "白名单", "这些应用发起跳转时不弹确认，直接放行", new View.OnClickListener() {
             @Override
             public void onClick(View view) {
                 showAllowList();
@@ -861,16 +864,9 @@ public class MainActivity extends Activity {
                 RulesRepo.setLogExtras(MainActivity.this, z);
             }
         });
-        linearLayoutCard.addView(UiKit.divider(this, 18.0f));
-        // 诊断模式与 keepLog 无关：它记的是「Hook 走到了哪一步」，不是拦截记录。
-        // 关着时热路径只有一次 volatile 读，开着才 new 事件对象。
-        this.diagSwitch = addSwitch(linearLayoutCard, Glyph.SEARCH, "跳转诊断模式", "记录 Hook 捕获、解析、过滤和决策过程，仅用于排查问题", this.rules.diag, new Toggle.Listener() {
-            @Override
-            public void onChange(boolean z) {
-                MainActivity.this.rules.diag = z;
-                RulesRepo.setDiag(MainActivity.this, z);
-            }
-        });
+        // 诊断模式不设开关：它是排查问题的唯一现场证据，一次误关就会让后续反馈全部失效。
+        // 代价可控 —— 有界队列异步落盘（1MB 滚动），空闲时写线程完全挂起；
+        // 与 keepLog 无关：它记的是「Hook 走到了哪一步」，不是拦截记录。
         linearLayout.addView(linearLayoutCard);
 
         linearLayout.addView(UiKit.section(this, "排查"));
@@ -1486,6 +1482,10 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (this.appListPage != null) {
+            closeAppList();
+            return;
+        }
         if (this.donateOpen) {
             closeDonate(true);
             return;
@@ -1630,7 +1630,6 @@ public class MainActivity extends Activity {
     private static final class Item {
         final String label;
         final String pkg;
-        Drawable icon;
 
         Item(String str, String str2) {
             this.pkg = str;
@@ -1638,7 +1637,48 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 名单弹层：搜索框 + 应用列表，勾选后统一保存 */
+    /** 后台线程扫包：几百个应用逐个 loadLabel 要几百毫秒，放主线程就是「点了没反应」 */
+    private ArrayList<Item> loadAppItems(Set<String> keep) {
+        ArrayList<Item> arrayList = new ArrayList<Item>();
+        try {
+            PackageManager packageManager = getPackageManager();
+            Set<String> shells = shellPackages(packageManager);
+            for (ApplicationInfo applicationInfo : packageManager.getInstalledApplications(0)) {
+                String pkg = applicationInfo.packageName;
+                if (getPackageName().equals(pkg)) {
+                    continue;
+                }
+                // 桌面和「安卓系统」发起的是用户自己在点，把它们放进名单没有意义：
+                // 尤其黑名单，一旦误点，桌面上点任何图标都打不开，只能靠电脑救回来。
+                // 已经在名单里的仍然显示，否则用户没法把它删掉。
+                if (("android".equals(pkg) || shells.contains(pkg)) && !keep.contains(pkg)) {
+                    continue;
+                }
+                String strValueOf;
+                try {
+                    strValueOf = String.valueOf(applicationInfo.loadLabel(packageManager));
+                } catch (Throwable unused) {
+                    strValueOf = pkg;
+                }
+                if (strValueOf == null || strValueOf.trim().isEmpty()) {
+                    strValueOf = pkg;
+                }
+                arrayList.add(new Item(pkg, strValueOf));
+            }
+            // 按中文习惯排：Collator 走拼音，「阿里」不会排到「百度」后面
+            final java.text.Collator collator = java.text.Collator.getInstance(java.util.Locale.CHINA);
+            Collections.sort(arrayList, new Comparator<Item>() {
+                @Override
+                public int compare(Item item, Item item2) {
+                    int i = collator.compare(item.label, item2.label);
+                    return i != 0 ? i : item.pkg.compareToIgnoreCase(item2.pkg);
+                }
+            });
+        } catch (Throwable unused2) {
+        }
+        return arrayList;
+    }
+
     /** 桌面（HOME）应用集合：它们拉起别的应用属于用户自己的操作，不进名单 */
     private static Set<String> shellPackages(PackageManager packageManager) {
         HashSet<String> result = new HashSet<String>();
@@ -1657,49 +1697,53 @@ public class MainActivity extends Activity {
         return result;
     }
 
+    /** 名单二级页：全屏、从右滑入。返回即丢弃，右上角「保存」才提交 */
     private void showAppList(final boolean deny) {
-        final ArrayList<Item> arrayList = new ArrayList<Item>();
         this.pending.clear();
         this.pending.addAll(deny ? this.rules.denyCallerPackages : this.rules.allowCallerPackages);
-        try {
-            PackageManager packageManager = getPackageManager();
-            Set<String> shells = shellPackages(packageManager);
-            for (ApplicationInfo applicationInfo : packageManager.getInstalledApplications(0)) {
-                String pkg = applicationInfo.packageName;
-                if (getPackageName().equals(pkg)) {
-                    continue;
-                }
-                // 桌面和「安卓系统」发起的是用户自己在点，把它们放进名单没有意义：
-                // 尤其黑名单，一旦误点，桌面上点任何图标都打不开，只能靠电脑救回来。
-                // 已经在名单里的仍然显示，否则用户没法把它删掉。
-                if (("android".equals(pkg) || shells.contains(pkg)) && !this.pending.contains(pkg)) {
-                    continue;
-                }
-                String strValueOf;
-                try {
-                    strValueOf = String.valueOf(packageManager.getApplicationLabel(applicationInfo));
-                } catch (Throwable unused) {
-                    strValueOf = pkg;
-                }
-                arrayList.add(new Item(pkg, strValueOf));
-            }
-        } catch (Throwable unused2) {
-        }
-        Collections.sort(arrayList, new Comparator<Item>() {
-            @Override
-            public int compare(Item item, Item item2) {
-                return item.label.compareToIgnoreCase(item2.label);
-            }
-        });
+        final AppAdapter appAdapter = new AppAdapter();
+
+        final LinearLayout page = UiKit.column(this);
+        page.setBackgroundColor(UiKit.BG);
+        page.setClickable(true);
+        page.setPadding(0, this.insetTop, 0, this.insetBottom);
+
+        // 顶栏：返回 / 标题 / 保存
+        LinearLayout bar = UiKit.row(this);
+        bar.setMinimumHeight(UiKit.dp(this, 54.0f));
+        bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        bar.setPadding(UiKit.dp(this, 14.0f), 0, UiKit.dp(this, 14.0f), 0);
+        FrameLayout back = new FrameLayout(this);
+        back.setBackground(UiKit.ripple(UiKit.tonal(this, 20.0f, 0), UiKit.alpha(UiKit.INK, 0.06f)));
+        Glyph glyphBack = new Glyph(this, Glyph.CHEVRON, UiKit.INK);
+        glyphBack.setScaleX(-1.0f);
+        back.addView(glyphBack, new FrameLayout.LayoutParams(UiKit.dp(this, 19.0f), UiKit.dp(this, 19.0f), 17));
+        LinearLayout.LayoutParams layoutParamsBack = new LinearLayout.LayoutParams(UiKit.dp(this, 40.0f), UiKit.dp(this, 40.0f));
+        layoutParamsBack.rightMargin = UiKit.dp(this, 12.0f);
+        bar.addView(back, layoutParamsBack);
+        bar.addView(UiKit.text(this, deny ? "黑名单" : "白名单", 20.0f, UiKit.INK, true),
+                new LinearLayout.LayoutParams(0, -2, 1.0f));
+        TextView saveView = UiKit.text(this, "保存", 14.5f, UiKit.ACCENT, true);
+        saveView.setPadding(UiKit.dp(this, 14.0f), UiKit.dp(this, 9.0f), UiKit.dp(this, 4.0f), UiKit.dp(this, 9.0f));
+        bar.addView(saveView);
+        page.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView subtitle = UiKit.text(this,
+                deny ? "这些应用发起的跳转一律直接拦掉，不再询问" : "这些应用发起跳转时不弹确认，直接放行",
+                12.5f, UiKit.INK3, false);
+        LinearLayout.LayoutParams layoutParamsSub = new LinearLayout.LayoutParams(-1, -2);
+        layoutParamsSub.leftMargin = UiKit.dp(this, 24.0f);
+        layoutParamsSub.rightMargin = UiKit.dp(this, 24.0f);
+        page.addView(subtitle, layoutParamsSub);
 
         // 搜索框
         LinearLayout linearLayoutSearch = UiKit.row(this);
         linearLayoutSearch.setBackground(UiKit.tonal(this, 18.0f, UiKit.mix(UiKit.CARD, UiKit.INK, 0.055f)));
         linearLayoutSearch.setPadding(UiKit.dp(this, 14.0f), 0, UiKit.dp(this, 12.0f), 0);
-        Glyph glyph = new Glyph(this, Glyph.SEARCH, UiKit.INK3);
+        Glyph glyphSearch = new Glyph(this, Glyph.SEARCH, UiKit.INK3);
         LinearLayout.LayoutParams layoutParamsSearch = new LinearLayout.LayoutParams(UiKit.dp(this, 17.0f), UiKit.dp(this, 17.0f));
         layoutParamsSearch.rightMargin = UiKit.dp(this, 9.0f);
-        linearLayoutSearch.addView(glyph, layoutParamsSearch);
+        linearLayoutSearch.addView(glyphSearch, layoutParamsSearch);
         final EditText editText = new EditText(this);
         editText.setHint("搜索应用名或包名");
         editText.setHintTextColor(UiKit.INK3);
@@ -1709,35 +1753,54 @@ public class MainActivity extends Activity {
         editText.setBackground(null);
         editText.setPadding(0, UiKit.dp(this, 11.0f), 0, UiKit.dp(this, 11.0f));
         linearLayoutSearch.addView(editText, new LinearLayout.LayoutParams(0, -2, 1.0f));
+        LinearLayout.LayoutParams layoutParamsBox = new LinearLayout.LayoutParams(-1, -2);
+        layoutParamsBox.leftMargin = UiKit.dp(this, 18.0f);
+        layoutParamsBox.rightMargin = UiKit.dp(this, 18.0f);
+        layoutParamsBox.topMargin = UiKit.dp(this, 12.0f);
+        page.addView(linearLayoutSearch, layoutParamsBox);
+
+        final TextView countView = UiKit.text(this, "", 11.5f, UiKit.INK3, false);
+        LinearLayout.LayoutParams layoutParamsCount = new LinearLayout.LayoutParams(-1, -2);
+        layoutParamsCount.leftMargin = UiKit.dp(this, 24.0f);
+        layoutParamsCount.topMargin = UiKit.dp(this, 9.0f);
+        page.addView(countView, layoutParamsCount);
 
         final ListView listView = new ListView(this);
         listView.setDivider(null);
         listView.setDividerHeight(0);
         listView.setSelector(new android.graphics.drawable.ColorDrawable(0));
-        final AppAdapter appAdapter = new AppAdapter(arrayList);
         listView.setAdapter(appAdapter);
+        listView.setPadding(0, UiKit.dp(this, 2.0f), 0, UiKit.dp(this, 6.0f));
+        listView.setClipToPadding(false);
 
-        LinearLayout linearLayoutColumn = UiKit.column(this);
-        LinearLayout.LayoutParams layoutParamsBox = new LinearLayout.LayoutParams(-1, -2);
-        layoutParamsBox.leftMargin = UiKit.dp(this, 18.0f);
-        layoutParamsBox.rightMargin = UiKit.dp(this, 18.0f);
-        linearLayoutColumn.addView(linearLayoutSearch, layoutParamsBox);
-        LinearLayout.LayoutParams layoutParamsList = new LinearLayout.LayoutParams(-1, UiKit.dp(this, 360.0f));
-        layoutParamsList.topMargin = UiKit.dp(this, 6.0f);
-        linearLayoutColumn.addView(listView, layoutParamsList);
+        // 扫包几百个应用要几百毫秒：先把页面滑上来，列表位置盖一层「正在读取」
+        final TextView loadingView = UiKit.text(this, "正在读取应用列表…", 12.5f, UiKit.INK3, false);
+        loadingView.setGravity(android.view.Gravity.CENTER);
+        FrameLayout listBox = new FrameLayout(this);
+        listBox.addView(listView, new FrameLayout.LayoutParams(-1, -1));
+        listBox.addView(loadingView, new FrameLayout.LayoutParams(-1, -1));
+        page.addView(listBox, new LinearLayout.LayoutParams(-1, 0, 1.0f));
 
-        final Sheet sheet = Sheet.make(this,
-                deny ? "黑名单" : "放行名单",
-                deny ? "名单里的应用发起的任何跳转都直接拦掉，不再询问" : "名单里的应用发起跳转时不弹确认");
-        sheet.content(linearLayoutColumn);
-        sheet.buttons("取消", null, "保存", new Runnable() {
+        this.appListPage = page;
+        this.root.addView(page, new FrameLayout.LayoutParams(-1, -1));
+        page.setTranslationX(getResources().getDisplayMetrics().widthPixels);
+        page.animate().translationX(0.0f).setDuration(220L)
+                .setInterpolator(new DecelerateInterpolator()).start();
+        appAdapter.attach(countView, listView);
+
+        back.setOnClickListener(new View.OnClickListener() {
             @Override
-            public void run() {
-                commitList(deny);
+            public void onClick(View view) {
+                closeAppList();
             }
         });
-        sheet.show();
-
+        saveView.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                commitList(deny);
+                closeAppList();
+            }
+        });
         editText.addTextChangedListener(new TextWatcher() {
             @Override
             public void afterTextChanged(Editable editable) {
@@ -1752,37 +1815,148 @@ public class MainActivity extends Activity {
                 appAdapter.filter(charSequence.toString());
             }
         });
+
+        final Set<String> keep = new HashSet<String>(this.pending);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final ArrayList<Item> items = loadAppItems(keep);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        loadingView.setVisibility(View.GONE);
+                        appAdapter.setAll(items);
+                    }
+                });
+            }
+        }, "app-list").start();
     }
 
-    private final class AppAdapter extends BaseAdapter {
-        private final List<Item> all;
-        private final List<Item> shown;
-        private final HashMap<String, Drawable> icons = new HashMap<String, Drawable>();
+    /** 关掉名单二级页：右滑出去再摘掉，摘完把引用清空（返回键靠它判断） */
+    private void closeAppList() {
+        final LinearLayout page = this.appListPage;
+        if (page == null) {
+            return;
+        }
+        this.appListPage = null;
+        hideKeyboard();
+        page.animate().cancel();
+        page.animate().translationX(getResources().getDisplayMetrics().widthPixels).alpha(0.5f)
+                .setDuration(190L).setInterpolator(new DecelerateInterpolator(1.7f)).start();
+        new Handler(getMainLooper()).postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (MainActivity.this.appListPage == null) {
+                    MainActivity.this.root.removeView(page);
+                }
+            }
+        }, 190L);
+    }
 
-        AppAdapter(List<Item> list) {
-            this.all = list;
-            this.shown = new ArrayList<Item>(list);
+    /** 收起输入法：二级页被摘掉时焦点先丢，个别 ROM 不会自动收 */
+    private void hideKeyboard() {
+        try {
+            InputMethodManager inputMethodManager = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            View view = getCurrentFocus();
+            if (inputMethodManager != null && view != null) {
+                inputMethodManager.hideSoftInputFromWindow(view.getWindowToken(), 0);
+            }
+        } catch (Throwable unused) {
+        }
+    }
+
+
+    private final class AppAdapter extends BaseAdapter {
+        private static final int TYPE_HEADER = 0;
+        private static final int TYPE_APP = 1;
+        private static final int ID_ICON = 101;
+        private static final int ID_LABEL = 102;
+        private static final int ID_CHECK = 103;
+        private static final int ID_LINE = 104;
+
+        private final List<Item> all = new ArrayList<Item>();
+        private final List<Object> rows = new ArrayList<Object>();
+        private final android.util.LruCache<String, Drawable> icons = new android.util.LruCache<String, Drawable>(96);
+        // 背景 / 复选框只有「选中、未选」两种样式，存成字段：滚动时不再每次 new GradientDrawable
+        private final Drawable bgSelected = UiKit.tonal(MainActivity.this, 16.0f, UiKit.ACCENT_SOFT);
+        private final Drawable checkOn = UiKit.tonal(MainActivity.this, 13.0f, UiKit.ACCENT);
+        private final Drawable checkOff = UiKit.stroke(MainActivity.this, 13.0f, 0, UiKit.LINE_STRONG);
+        private String query = "";
+        private TextView countView;
+        private ListView listView;
+
+        void attach(TextView textView, ListView listView2) {
+            this.countView = textView;
+            this.listView = listView2;
+            updateCount();
+        }
+
+        void setAll(List<Item> list) {
+            this.all.clear();
+            this.all.addAll(list);
+            rebuild();
+            if (this.listView != null) {
+                this.listView.setSelection(0);
+            }
         }
 
         void filter(String str) {
-            String strTrim = str == null ? "" : str.trim().toLowerCase();
-            this.shown.clear();
+            this.query = str == null ? "" : str.trim().toLowerCase();
+            rebuild();
+            if (this.listView != null) {
+                this.listView.setSelection(0);
+            }
+        }
+
+        private void rebuild() {
+            this.rows.clear();
+            ArrayList<Item> selected = new ArrayList<Item>();
+            ArrayList<Item> others = new ArrayList<Item>();
             for (Item item : this.all) {
-                if (strTrim.isEmpty() || item.label.toLowerCase().contains(strTrim) || item.pkg.toLowerCase().contains(strTrim)) {
-                    this.shown.add(item);
+                if (!this.query.isEmpty()
+                        && !item.label.toLowerCase().contains(this.query)
+                        && !item.pkg.toLowerCase().contains(this.query)) {
+                    continue;
+                }
+                if (MainActivity.this.pending.contains(item.pkg)) {
+                    selected.add(item);
+                } else {
+                    others.add(item);
                 }
             }
+            if (!selected.isEmpty()) {
+                this.rows.add("已选 " + selected.size());
+                this.rows.addAll(selected);
+            }
+            if (!others.isEmpty()) {
+                if (!selected.isEmpty()) {
+                    this.rows.add("全部应用");
+                }
+                this.rows.addAll(others);
+            }
+            if (this.rows.isEmpty() && !this.all.isEmpty()) {
+                this.rows.add("没有匹配的应用");
+            }
+            updateCount();
             notifyDataSetChanged();
+        }
+
+        private void updateCount() {
+            if (this.countView == null) {
+                return;
+            }
+            int i = MainActivity.this.pending.size();
+            this.countView.setText(i == 0 ? "勾选后自动置顶，右上角保存生效" : "已选 " + i + " 个，右上角保存生效");
         }
 
         @Override
         public int getCount() {
-            return this.shown.size();
+            return this.rows.size();
         }
 
         @Override
-        public Item getItem(int i) {
-            return this.shown.get(i);
+        public Object getItem(int i) {
+            return this.rows.get(i);
         }
 
         @Override
@@ -1791,53 +1965,113 @@ public class MainActivity extends Activity {
         }
 
         @Override
+        public int getViewTypeCount() {
+            return 2;
+        }
+
+        @Override
+        public int getItemViewType(int i) {
+            return this.rows.get(i) instanceof String ? TYPE_HEADER : TYPE_APP;
+        }
+
+        @Override
+        public boolean isEnabled(int i) {
+            return getItemViewType(i) == TYPE_APP;
+        }
+
+        @Override
         public View getView(int i, View view, android.view.ViewGroup viewGroup) {
-            LinearLayout linearLayoutRow;
-            if (view instanceof LinearLayout) {
-                linearLayoutRow = (LinearLayout) view;
+            Object row = this.rows.get(i);
+            if (row instanceof String) {
+                TextView textView;
+                if (view instanceof TextView) {
+                    textView = (TextView) view;
+                } else {
+                    textView = UiKit.text(MainActivity.this, "", 12.0f, UiKit.INK3, true);
+                    textView.setPadding(UiKit.dp(MainActivity.this, 12.0f), UiKit.dp(MainActivity.this, 18.0f),
+                            UiKit.dp(MainActivity.this, 12.0f), UiKit.dp(MainActivity.this, 7.0f));
+                }
+                textView.setText((String) row);
+                return textView;
+            }
+
+            LinearLayout cell;
+            if (view instanceof LinearLayout && view.findViewById(ID_ICON) != null) {
+                cell = (LinearLayout) view;
             } else {
-                linearLayoutRow = UiKit.row(MainActivity.this);
-                linearLayoutRow.setMinimumHeight(UiKit.dp(MainActivity.this, 52.0f));
-                linearLayoutRow.setPadding(UiKit.dp(MainActivity.this, 4.0f), 0, UiKit.dp(MainActivity.this, 6.0f), 0);
+                cell = UiKit.column(MainActivity.this);
+                cell.setPadding(UiKit.dp(MainActivity.this, 6.0f), UiKit.dp(MainActivity.this, 1.0f),
+                        UiKit.dp(MainActivity.this, 6.0f), 0);
+
+                LinearLayout inner = UiKit.row(MainActivity.this);
+                inner.setMinimumHeight(UiKit.dp(MainActivity.this, 58.0f));
+                inner.setPadding(UiKit.dp(MainActivity.this, 10.0f), UiKit.dp(MainActivity.this, 5.0f),
+                        UiKit.dp(MainActivity.this, 8.0f), UiKit.dp(MainActivity.this, 5.0f));
+                inner.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
                 ImageView imageView = new ImageView(MainActivity.this);
-                imageView.setId(101);
-                linearLayoutRow.addView(imageView, new LinearLayout.LayoutParams(UiKit.dp(MainActivity.this, 30.0f), UiKit.dp(MainActivity.this, 30.0f)));
-                linearLayoutRow.addView(UiKit.gap(MainActivity.this, 12.0f));
+                imageView.setId(ID_ICON);
+                inner.addView(imageView, new LinearLayout.LayoutParams(
+                        UiKit.dp(MainActivity.this, 38.0f), UiKit.dp(MainActivity.this, 38.0f)));
+
                 TextView textView = UiKit.text(MainActivity.this, "", 14.5f, UiKit.INK, false);
+                textView.setId(ID_LABEL);
                 textView.setSingleLine(true);
                 textView.setEllipsize(TextUtils.TruncateAt.END);
-                linearLayoutRow.addView(textView, new LinearLayout.LayoutParams(0, -2, 1.0f));
+                LinearLayout.LayoutParams layoutParamsLabel = new LinearLayout.LayoutParams(0, -2, 1.0f);
+                layoutParamsLabel.leftMargin = UiKit.dp(MainActivity.this, 14.0f);
+                inner.addView(textView, layoutParamsLabel);
+
                 FrameLayout frameLayout = new FrameLayout(MainActivity.this);
-                frameLayout.setId(102);
-                linearLayoutRow.addView(frameLayout, new LinearLayout.LayoutParams(UiKit.dp(MainActivity.this, 22.0f), UiKit.dp(MainActivity.this, 22.0f)));
+                frameLayout.setId(ID_CHECK);
+                inner.addView(frameLayout, new LinearLayout.LayoutParams(
+                        UiKit.dp(MainActivity.this, 26.0f), UiKit.dp(MainActivity.this, 26.0f)));
+
+                cell.addView(inner, new LinearLayout.LayoutParams(-1, -2));
+
+                View line = new View(MainActivity.this);
+                line.setId(ID_LINE);
+                LinearLayout.LayoutParams layoutParamsLine = new LinearLayout.LayoutParams(-1, Math.max(1, UiKit.dp(MainActivity.this, 0.7f)));
+                layoutParamsLine.leftMargin = UiKit.dp(MainActivity.this, 68.0f);
+                cell.addView(line, layoutParamsLine);
             }
-            final Item item = getItem(i);
-            ((TextView) linearLayoutRow.getChildAt(2)).setText(item.label);
-            ImageView imageView2 = (ImageView) linearLayoutRow.findViewById(101);
-            if (item.icon == null) {
-                Drawable drawable = this.icons.get(item.pkg);
-                if (drawable == null) {
-                    try {
-                        drawable = getPackageManager().getApplicationIcon(item.pkg);
-                    } catch (Throwable unused) {
-                        drawable = null;
-                    }
+
+            final Item item = (Item) row;
+            ((TextView) cell.findViewById(ID_LABEL)).setText(item.label);
+
+            ImageView imageViewIcon = (ImageView) cell.findViewById(ID_ICON);
+            Drawable drawable = this.icons.get(item.pkg);
+            if (drawable == null) {
+                try {
+                    drawable = getPackageManager().getApplicationIcon(item.pkg);
+                } catch (Throwable unused) {
+                    drawable = null;
+                }
+                if (drawable != null) {
                     this.icons.put(item.pkg, drawable);
                 }
-                item.icon = drawable;
             }
-            imageView2.setImageDrawable(item.icon);
-            boolean z = MainActivity.this.pending.contains(item.pkg);
-            FrameLayout frameLayout2 = (FrameLayout) linearLayoutRow.findViewById(102);
-            frameLayout2.removeAllViews();
-            if (z) {
-                frameLayout2.setBackground(UiKit.tonal(MainActivity.this, 11.0f, UiKit.ACCENT));
+            imageViewIcon.setImageDrawable(drawable);
+
+            boolean selected = MainActivity.this.pending.contains(item.pkg);
+            LinearLayout inner2 = (LinearLayout) cell.getChildAt(0);
+            inner2.setBackground(selected ? this.bgSelected : null);
+            View line = cell.findViewById(ID_LINE);
+            line.setVisibility(selected ? View.GONE : View.VISIBLE);
+            line.setBackgroundColor(UiKit.LINE);
+
+            FrameLayout frameLayoutCheck = (FrameLayout) cell.findViewById(ID_CHECK);
+            frameLayoutCheck.removeAllViews();
+            if (selected) {
+                frameLayoutCheck.setBackground(this.checkOn);
                 Glyph glyph = new Glyph(MainActivity.this, Glyph.CHECK, UiKit.ON_ACCENT);
-                frameLayout2.addView(glyph, new FrameLayout.LayoutParams(UiKit.dp(MainActivity.this, 14.0f), UiKit.dp(MainActivity.this, 14.0f), 17));
+                frameLayoutCheck.addView(glyph, new FrameLayout.LayoutParams(
+                        UiKit.dp(MainActivity.this, 16.0f), UiKit.dp(MainActivity.this, 16.0f), 17));
             } else {
-                frameLayout2.setBackground(UiKit.stroke(MainActivity.this, 11.0f, 0, UiKit.LINE_STRONG));
+                frameLayoutCheck.setBackground(this.checkOff);
             }
-            linearLayoutRow.setOnClickListener(new View.OnClickListener() {
+
+            inner2.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View view2) {
                     if (MainActivity.this.pending.contains(item.pkg)) {
@@ -1845,10 +2079,10 @@ public class MainActivity extends Activity {
                     } else {
                         MainActivity.this.pending.add(item.pkg);
                     }
-                    notifyDataSetChanged();
+                    rebuild();
                 }
             });
-            return linearLayoutRow;
+            return cell;
         }
     }
 
@@ -2250,7 +2484,7 @@ public class MainActivity extends Activity {
                 RulesRepo.setAllow(this, str3, false, deny ? "caller" : "deny");
             }
         }
-        toast((deny ? "黑名单" : "放行名单") + "已更新，共 " + this.pending.size() + " 个");
+        toast((deny ? "黑名单" : "白名单") + "已更新，共 " + this.pending.size() + " 个");
         this.rules = RulesRepo.load(this);
         refresh();
     }
@@ -2333,9 +2567,13 @@ public class MainActivity extends Activity {
         // 规则页没打开时 rulesBox 是空的，fillRules 直接返回
         fillRules();
         this.logBox.removeAllViews();
-        List<String[]> listTailLog = RulesRepo.tailLog(this, 30);
+        // 分栏放在记录卡片上方，随 refresh 一起重建，选中态就不会和实际数据错位
+        this.logBox.addView(logTabs());
+        List<String[]> listTailLog = RulesRepo.tailLog(this, 30, this.logBucket == 1);
         if (listTailLog.isEmpty()) {
-            this.logBox.addView(hintCard("暂无记录。"));
+            this.logBox.addView(hintCard(this.logBucket == 1
+                    ? "还没有被自动放行的系统应用。装应用、跳商店、弹权限框这类走「系统应用放行」时，会记在这里。"
+                    : "暂无记录。"));
             return;
         }
         int size = this.logExpanded ? listTailLog.size() : Math.min(5, listTailLog.size());
@@ -2364,6 +2602,41 @@ public class MainActivity extends Activity {
             linearLayoutCard2.addView(textViewText);
         }
         this.logBox.addView(linearLayoutCard2);
+    }
+
+    /** 记录分栏：默认栏只放会真的弹框/被拦的跳转，系统应用自动放行单独一栏 */
+    private View logTabs() {
+        LinearLayout linearLayoutRow = UiKit.row(this);
+        LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(-1, -2);
+        layoutParams.bottomMargin = UiKit.dp(this, 8.0f);
+        linearLayoutRow.setLayoutParams(layoutParams);
+        linearLayoutRow.addView(logTab("其他应用", 0), new LinearLayout.LayoutParams(0, -2, 1.0f));
+        linearLayoutRow.addView(UiKit.gap(this, 8.0f));
+        linearLayoutRow.addView(logTab("系统应用", 1), new LinearLayout.LayoutParams(0, -2, 1.0f));
+        return linearLayoutRow;
+    }
+
+    private View logTab(String str, final int i) {
+        boolean z = this.logBucket == i;
+        TextView textViewText = UiKit.text(this, str, 12.0f, z ? UiKit.ACCENT_INK : UiKit.INK3, z);
+        textViewText.setGravity(17);
+        textViewText.setPadding(0, UiKit.dp(this, 8.0f), 0, UiKit.dp(this, 8.0f));
+        textViewText.setBackground(z
+                ? UiKit.tonal(this, 12.0f, UiKit.ACCENT_SOFT)
+                : UiKit.ripple(UiKit.tonal(this, 12.0f, 0), UiKit.alpha(UiKit.INK, 0.05f)));
+        textViewText.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                if (MainActivity.this.logBucket == i) {
+                    return;
+                }
+                MainActivity.this.logBucket = i;
+                // 切栏时把「展开全部」的状态收回去，否则另一栏一进来就是全展开
+                MainActivity.this.logExpanded = false;
+                MainActivity.this.refresh();
+            }
+        });
+        return textViewText;
     }
 
     private static String ago(long j) {
