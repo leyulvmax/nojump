@@ -273,6 +273,40 @@ public final class RulesRepo {
         send(context, intentOp);
     }
 
+    /** 只改「跳转诊断模式」，其它 flag 保持不动。诊断与 keepLog 无关，不带 keepLog 以外的东西 */
+    public static void setDiag(Context context, boolean z) {
+        Rules rulesLoad = load(context);
+        rulesLoad.diag = z;
+        saveMirror(context, rulesLoad);
+        Intent intentOp = op(K.OP_SET_FLAGS, context);
+        intentOp.putExtra(K.EXTRA_OP_ENABLED, rulesLoad.enabled);
+        intentOp.putExtra(K.EXTRA_OP_LOGONLY, rulesLoad.logOnly);
+        intentOp.putExtra(K.EXTRA_OP_KEEP_LOG, rulesLoad.keepLog);
+        intentOp.putExtra(K.EXTRA_OP_DIAG, z);
+        send(context, intentOp);
+    }
+
+    /** 只改「微信小程序唤起确认」，其它 flag 保持不动 */
+    public static void setAskAppBrand(Context context, boolean z) {
+        Rules rulesLoad = load(context);
+        rulesLoad.askAppBrand = z;
+        saveMirror(context, rulesLoad);
+        Intent intentOp = op(K.OP_SET_FLAGS, context);
+        intentOp.putExtra(K.EXTRA_OP_ENABLED, rulesLoad.enabled);
+        intentOp.putExtra(K.EXTRA_OP_LOGONLY, rulesLoad.logOnly);
+        intentOp.putExtra(K.EXTRA_OP_KEEP_LOG, rulesLoad.keepLog);
+        intentOp.putExtra(K.EXTRA_OP_APPBRAND, z);
+        send(context, intentOp);
+    }
+
+    /** 清空诊断事件（系统侧删文件 + 归零计数） */
+    public static void clearDiag(Context context) {
+        try {
+            send(context, op(K.OP_CLEAR_DIAG, context));
+        } catch (Throwable unused) {
+        }
+    }
+
     /**
      * 整组启用 / 停用某批导入的规则。
      *

@@ -1,7 +1,7 @@
 {
-  "versionCode": 10805,
-  "versionName": "1.8.5",
+  "versionCode": 10806,
+  "versionName": "1.8.6",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.5/nojump-1.8.5.apk",
-  "note": "修掉请求快照与放行令牌的几处竞态：连点、切后台、多个候选应用时不再错配或重复放行；模块装配只要有一段没挂上就明确报错，不再假装正常"
+  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.6/nojump-1.8.6.apk",
+  "note": "新增微信小程序唤起拦截：外部应用用小程序链接把你甩进微信时先问一句，不再先闪一下微信加载页；另加跳转诊断模式，能看清每次跳转走的是哪条通道"
 }

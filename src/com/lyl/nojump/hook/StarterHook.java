@@ -3,9 +3,11 @@ package com.lyl.nojump.hook;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.os.Binder;
+import com.lyl.nojump.core.AppBrandWatch;
 import com.lyl.nojump.core.Chooser;
 import com.lyl.nojump.core.Decision;
 import com.lyl.nojump.core.Diag;
+import com.lyl.nojump.core.DiagBus;
 import com.lyl.nojump.core.Engine;
 import com.lyl.nojump.core.Flow;
 import com.lyl.nojump.core.HookStatus;
@@ -63,6 +65,154 @@ public final class StarterHook {
             return "ask";
         }
         return i == 2 ? "block" : "allow";
+    }
+
+    // ---------------------------------------------------------------- 诊断事件
+
+    /**
+     * 造一条事件。只在 {@link DiagBus#enabled()} 为 true 的分支里调用 ——
+     * 关着的时候连这个对象都不该 new，否则每跳一次就多一次分配。
+     */
+    private static DiagBus.Ev ev(String type, String channel) {
+        DiagBus.Ev ev = new DiagBus.Ev();
+        ev.ts = System.currentTimeMillis();
+        ev.seq = DiagBus.nextSeq();
+        ev.ev = type;
+        ev.ch = channel;
+        return ev;
+    }
+
+    private static void emit(DiagBus.Ev ev) {
+        DiagBus.submit(ev);
+    }
+
+    /** 放行事件要再分一层：被既有条件过滤掉的「放行」和规则判定的「放行」不是一回事 */
+    private static String decisionEventType(Decision d) {
+        if (d == null) {
+            return "hook_error";
+        }
+        if (d.action == 2) {
+            return "decision_block";
+        }
+        return filterOf(d.reason).length() > 0 ? "decision_filtered" : "decision_allow";
+    }
+
+    private static int iFlagsForDiag(Intent intent) {
+        try {
+            return intent == null ? 0 : intent.getFlags();
+        } catch (Throwable unused) {
+            return 0;
+        }
+    }
+
+    /**
+     * 「本来要问，但走到某个静默出口直接放行了」。
+     *
+     * 这类事件对排障最重要：用户看到的现象是「没弹框就跳了」，而 history 里只会留一条
+     * allow。诊断里必须能看出是哪一条出口把它放掉的（分身用户 / 分屏相邻 / 快照失败 /
+     * 确认页构造失败 / 改道失败）。
+     */
+    private static void emitFiltered(boolean dg, String caller, int uid, String target,
+                                     String comp, int flags, String reason) {
+        if (!dg) {
+            return;
+        }
+        DiagBus.Ev e = ev("decision_filtered", "act");
+        e.caller = caller;
+        e.uid = uid;
+        e.target = target == null ? "" : target;
+        e.comp = comp == null ? "" : comp;
+        e.flags = flags;
+        e.decision = "allow";
+        e.reason = reason;
+        e.filter = reason;
+        e.resolved = target != null;
+        emit(e);
+    }
+
+    /**
+     * 把 Engine 的 reason 归到「过滤类别」。
+     *
+     * 这一步只是给界面聚合用：reason 本身是判定细节，filter 是「为什么连询问都没走到」。
+     * 两张表都来自 Engine 的真实返回，不是这里猜的。
+     */
+    private static String filterOf(String reason) {
+        if (reason == null) {
+            return "";
+        }
+        if (reason.startsWith("logonly:")) {
+            return "logonly";
+        }
+        if ("same-app".equals(reason)) {
+            return "same-app";
+        }
+        if ("same-uid".equals(reason)) {
+            return "same-uid";
+        }
+        if ("launcher".equals(reason) || "launcher-target".equals(reason)) {
+            return "launcher";
+        }
+        if (reason.startsWith("system-app")) {
+            return "system-app";
+        }
+        if ("chooser".equals(reason) || "chooser-view".equals(reason)) {
+            return "chooser";
+        }
+        if ("share".equals(reason)) {
+            return "share";
+        }
+        if ("delegated".equals(reason) || "resolver-pick".equals(reason)) {
+            return "delegated";
+        }
+        if (reason.startsWith("pay:")) {
+            return "payment";
+        }
+        if ("flow".equals(reason)) {
+            return "flow";
+        }
+        if ("target-allowlist".equals(reason)) {
+            return "target-allowlist";
+        }
+        if ("caller-allowlist".equals(reason)) {
+            return "caller-allowlist";
+        }
+        if ("unresolved".equals(reason)) {
+            return "unresolved";
+        }
+        if ("disabled".equals(reason) || "off".equals(reason) || "no-pm".equals(reason)
+                || "null-intent".equals(reason) || "self".equals(reason)
+                || "own-caller".equals(reason) || "sys-caller".equals(reason)
+                || "sidebar".equals(reason)) {
+            return "bypass";
+        }
+        return "";
+    }
+
+    /**
+     * 解析结果填进事件：只取判据需要的字段。
+     *
+     * URI 只留 scheme + host，path/query/fragment 一律不进 —— 小程序链接、广告落地页、
+     * 支付回调的参数全在 query 里，记下来等于把账号和设备标识写进日志。
+     */
+    private static void fillIntent(DiagBus.Ev ev, Intent intent) {
+        try {
+            if (intent == null) {
+                return;
+            }
+            ev.action = intent.getAction() == null ? "" : intent.getAction();
+            ev.pkg = intent.getPackage() == null ? "" : intent.getPackage();
+            ev.comp = componentOf(intent);
+            ev.flags = intent.getFlags();
+            ev.explicit = intent.getComponent() != null;
+            android.net.Uri data = intent.getData();
+            if (data != null) {
+                ev.scheme = data.getScheme() == null ? "" : data.getScheme();
+                ev.host = data.getHost() == null ? "" : data.getHost();
+            }
+            ev.mime = intent.getType() == null ? "" : intent.getType();
+            ev.act = Engine.activityOf(intent) == null ? "" : Engine.activityOf(intent);
+        } catch (Throwable unused) {
+        }
     }
 
     private static boolean hasMethod(Class<?> cls, String str) {
@@ -124,6 +274,11 @@ public final class StarterHook {
                         }
                     } catch (Throwable th) {
                         LogSink.error("StarterHook.onStart", th);
+                        if (DiagBus.enabled()) {
+                            DiagBus.Ev e = ev("hook_error", "act");
+                            e.err = th.getClass().getSimpleName() + ": " + th.getMessage();
+                            emit(e);
+                        }
                     }
                 }
 
@@ -139,6 +294,12 @@ public final class StarterHook {
                         if (th != null) {
                             LogSink.error("放行失败（系统拒绝重放）", th);
                             Diag.log("放行失败: " + th.getClass().getName() + ": " + th.getMessage());
+                            if (DiagBus.enabled()) {
+                                DiagBus.Ev e = ev("replay_failed", "act");
+                                e.reason = "exception";
+                                e.err = th.getClass().getSimpleName() + ": " + th.getMessage();
+                                emit(e);
+                            }
                         } else {
                             Object obj = methodHookParam.getResult();
                             if (obj instanceof Integer) {
@@ -150,6 +311,11 @@ public final class StarterHook {
                                 if (code >= 4) {
                                     Diag.log("放行结果 START=" + code);
                                     LogSink.info("放行未成功，系统返回 START=" + code);
+                                    if (DiagBus.enabled()) {
+                                        DiagBus.Ev e = ev("replay_failed", "act");
+                                        e.reason = "START=" + code;
+                                        emit(e);
+                                    }
                                 }
                             }
                         }
@@ -332,17 +498,41 @@ public final class StarterHook {
         if (iIncrementAndGet % 5 == 0) {
             HookStatus.markAlive(iIncrementAndGet, false);
         }
+        // 诊断开关只读一次 volatile：后面每个埋点都复用这个布尔，不重复读
+        boolean dg = DiagBus.enabled();
+        if (dg) {
+            DiagBus.Ev e = ev("hook_enter", "act");
+            e.reason = "hit#" + iIncrementAndGet;
+            emit(e);
+        }
         if (RuleStore.isDisabled()) {
+            if (dg) {
+                DiagBus.Ev e = ev("decision_filtered", "act");
+                e.reason = "disabled";
+                e.filter = "bypass";
+                e.decision = "filtered";
+                emit(e);
+            }
             return false;
         }
         Object objRequest = Req.pick(obj, objArr);
         if (objRequest == null) {
             Diag.once("req==null #" + iIncrementAndGet);
+            if (dg) {
+                DiagBus.Ev e = ev("request_unresolved", "act");
+                e.err = "req==null";
+                emit(e);
+            }
             return false;
         }
         Intent intent = Req.intent(objRequest);
         if (intent == null) {
             Diag.once("intent==null #" + iIncrementAndGet);
+            if (dg) {
+                DiagBus.Ev e = ev("request_unresolved", "act");
+                e.err = "intent==null";
+                emit(e);
+            }
             return false;
         }
         if (isOwnAction(intent, K.ACTION_RULE)) {
@@ -377,9 +567,21 @@ public final class StarterHook {
             TokenRegistry.Entry entry = TokenRegistry.consume(intent.getStringExtra(K.EXTRA_TOKEN));
             if (entry != null) {
                 REPLAYING.set(Boolean.TRUE);
+                if (dg) {
+                    DiagBus.Ev e = ev("replay_start", "act");
+                    e.caller = entry.callerPkg;
+                    e.target = entry.targetPkg;
+                    e.uid = entry.callingUid;
+                    e.host = entry.host;
+                    e.token = "consumed";
+                    e.resolved = true;
+                    emit(e);
+                }
                 // 用户已经对这一对应用投过票：接下来同一条链上的每一跳（QQ 自己再拉授权页、
                 // 授权完再反向回游戏）都不再询问，也就不会被我们改写，结果链路完好。
                 Flow.mark(entry.callerPkg, entry.targetPkg);
+                // 用户已经投过票了，这次外部指令的后续不必再挡：微信可以正常起了。
+                AppBrandWatch.clear();
                 // 关键：把「我们自己发出的 bridge 启动」整份换回当初那个原始请求。
                 // 只改 Intent + callingUid 是不够的 —— caller、resultTo、launchFlags、
                 // activityOptions、后台启动凭据全都还是我们这个 Bridge 的，
@@ -422,6 +624,17 @@ public final class StarterHook {
                     }
                     LogSink.info("放行 " + entry.callerPkg + " -> " + entry.targetPkg + " " + entry.host
                             + " result=" + entry.hasResult + " (请求原样恢复)");
+                    if (dg) {
+                        DiagBus.Ev e = ev("replay_submitted", "act");
+                        e.caller = entry.callerPkg;
+                        e.target = entry.targetPkg;
+                        e.uid = entry.callingUid;
+                        e.host = entry.host;
+                        e.token = "consumed";
+                        e.resolved = true;
+                        e.reason = "request-restored";
+                        emit(e);
+                    }
                     return false;
                 }
                 Req.setIntent(objRequest, Req.replayIntent(entry.intent));
@@ -432,6 +645,17 @@ public final class StarterHook {
                         entry.realUid > 0 ? entry.realUid : entry.callingUid,
                         entry.realPid > 0 ? entry.realPid : entry.callingPid);
                 LogSink.info("放行 " + entry.callerPkg + " -> " + entry.targetPkg + " (仅恢复 Intent 兜底)");
+                if (dg) {
+                    DiagBus.Ev e = ev("replay_submitted", "act");
+                    e.caller = entry.callerPkg;
+                    e.target = entry.targetPkg;
+                    e.uid = entry.callingUid;
+                    e.host = entry.host;
+                    e.token = "consumed";
+                    e.resolved = true;
+                    e.reason = "intent-only";
+                    emit(e);
+                }
                 return false;
             }
             // 不存在 / 已消费 / 已过期，都是「这次重放不成立」。token 不打原文，只留前四位便于对日志。
@@ -440,6 +664,12 @@ public final class StarterHook {
                     + (strTokenBad == null ? "null"
                     : strTokenBad.substring(0, Math.min(4, strTokenBad.length())) + "…")
                     + "）");
+            if (dg) {
+                DiagBus.Ev e = ev("replay_failed", "act");
+                e.token = strTokenBad == null ? "invalid" : "expired";
+                e.reason = "token";
+                emit(e);
+            }
             return false;
         }
         // 选择器中转：应用发的隐式 Intent 有两个以上候选时，系统启动的是
@@ -491,6 +721,34 @@ public final class StarterHook {
                     + " scheme=" + (intent.getData() == null ? "-" : intent.getData().getScheme())
                     + " stream=" + intent.hasExtra(Intent.EXTRA_STREAM)
                     + " comp=" + componentOf(intent));
+            if (dg) {
+                DiagBus.Ev e = ev("share_detected", "act");
+                e.caller = strCallingPackage;
+                e.uid = iCallingUidOrBinder;
+                fillIntent(e, intent);
+                emit(e);
+            }
+        }
+        if (dg) {
+            DiagBus.Ev pe = ev("request_parsed", "act");
+            pe.caller = strCallingPackage;
+            pe.uid = iCallingUidOrBinder;
+            fillIntent(pe, intent);
+            pe.resolved = intent.getComponent() != null || intent.getPackage() != null;
+            // PendingIntent 来源：这次 startActivity 是它自己发出的，creator 才是当初
+            // 授权这次跳转的应用。微信「后台收到、切回去才起小程序」就看这个字段。
+            int pendingUid = Req.pendingCreatorUid(objRequest);
+            if (pendingUid > 0) {
+                String pendingPkg = PkgCache.packageOfUid(pendingUid);
+                pe.creator = pendingPkg != null ? pendingPkg : ("uid:" + pendingUid);
+            }
+            emit(pe);
+
+            DiagBus.Ev ds = ev("decision_start", "act");
+            ds.caller = strCallingPackage;
+            ds.uid = iCallingUidOrBinder;
+            ds.comp = componentOf(intent);
+            emit(ds);
         }
         Decision decisionDecide = Engine.decide(intent, iCallingUidOrBinder, strCallingPackage, Req.userId(objRequest));
         // 代发启动（startActivityAsCaller）：用户在系统选择器里点了一个应用、或者权限控制器
@@ -511,10 +769,37 @@ public final class StarterHook {
             Diag.log("delegated " + strCallingPackage + " uid=" + iCallingUidOrBinder
                     + " real=" + iRealUid + "(" + delegatedPkg + ") -> " + decisionDecide.targetPkg
                     + " action=" + decisionName(decisionDecide.action));
+            if (dg) {
+                DiagBus.Ev e = ev("delegated_detected", "act");
+                e.caller = strCallingPackage;
+                e.uid = iCallingUidOrBinder;
+                e.target = decisionDecide.targetPkg == null ? "" : decisionDecide.targetPkg;
+                e.creator = delegatedPkg == null ? "" : delegatedPkg;
+                e.reason = "real-uid=" + iRealUid;
+                emit(e);
+            }
         }
         String delegatedReason = Chooser.isResolverPkg(delegatedPkg) ? "resolver-pick" : "delegated";
         if (delegated && decisionDecide.action == 1) {
             decisionDecide = Decision.allow(delegatedReason, decisionDecide.targetPkg, decisionDecide.host);
+        }
+        // 决策落定（delegated 降级之后再记，否则记到的是改写前的结果）。
+        // action==ASK 不在这里发：它还没变成「真的弹了框」，要等 setIntent 成功 ——
+        // 1.8.4 修过一次「记录说问了其实没弹」，同一个坑不能踩第二遍。
+        if (dg && decisionDecide.action != 1) {
+            DiagBus.Ev e = ev(decisionEventType(decisionDecide), "act");
+            e.caller = strCallingPackage;
+            e.uid = iCallingUidOrBinder;
+            e.target = decisionDecide.targetPkg == null ? "" : decisionDecide.targetPkg;
+            e.act = decisionDecide.act == null ? "" : decisionDecide.act;
+            e.host = decisionDecide.host == null ? "" : decisionDecide.host;
+            e.comp = componentOf(intent);
+            e.flags = iFlagsForDiag(intent);
+            e.decision = decisionName(decisionDecide.action);
+            e.reason = decisionDecide.reason;
+            e.filter = filterOf(decisionDecide.reason);
+            e.resolved = decisionDecide.targetPkg != null;
+            emit(e);
         }
         // 先问「还要不要记」，再拼字符串：这行以前不管记不记都把五个字段拼一遍，
         // 而它跑在 ActivityStarter 的 binder 线程里，每次都白烧一次分配。
@@ -522,6 +807,15 @@ public final class StarterHook {
         // 后面所有决策都静默 —— 排查时看着就像 hook 根本没跑。
         if (Diag.first("decide " + strCallingPackage + ">" + decisionDecide.targetPkg + "|" + decisionDecide.action + "|" + decisionDecide.reason)) {
             Diag.log("decide caller=" + strCallingPackage + " uid=" + iCallingUidOrBinder + " target=" + decisionDecide.targetPkg + " action=" + decisionName(decisionDecide.action) + " reason=" + decisionDecide.reason);
+        }
+        // 记下「谁要跳微信」。外部 App 唤起小程序其实走两条并行通道：
+        //   通道 A（ActivityStarter）：外部 App → 微信某个页面   ← 就是这一跳
+        //   通道 B（微信自己的 IPC）：外部 App → 微信进程，再由微信起 AppBrandProcessProxyUI
+        // 通道 B 不看通道 A 的判定结果，所以不管这一跳是 ask / allow / block 都要记下来，
+        // 等代理页出现时才知道该显示谁的名字。
+        if ("com.tencent.mm".equals(decisionDecide.targetPkg)
+                && !"com.tencent.mm".equals(strCallingPackage)) {
+            AppBrandWatch.note(strCallingPackage);
         }
         // 目标页面只解析一次：这条链路上「记录」和「确认框的 EXTRA_ACT」都要它。
         String strActResolved = (RuleStore.get().keepLog || decisionDecide.action == 1)
@@ -532,7 +826,11 @@ public final class StarterHook {
                 && !"resolver-pick".equals(decisionDecide.reason)
                 && !"delegated".equals(decisionDecide.reason)
                 && !"share".equals(decisionDecide.reason)
-                && !decisionDecide.targetPkg.equals(strCallingPackage) && RuleStore.get().keepLog
+                // 小程序代理页的调用方和目标都是微信，但这一条必须记 —— 用户要能在记录里
+                // 看到「刚才那次是小程序唤起被拦下的」，否则又是一次「明明拦了却没记录」。
+                && (!decisionDecide.targetPkg.equals(strCallingPackage)
+                || "appbrand-external".equals(decisionDecide.reason)
+                || "appbrand-wakeup".equals(decisionDecide.reason)) && RuleStore.get().keepLog
                 && !isShellDecision(decisionDecide.reason, strCallingPackage, decisionDecide.targetPkg, iCallingUidOrBinder);
         // 日志里记全类名：界面点一条记录就能直接建「只拦这个页面」的规则
         String strActLog = strActResolved != null ? strActResolved : componentOf(intent);
@@ -567,6 +865,8 @@ public final class StarterHook {
         if (Req.userId(objRequest) != 0) {
             Diag.log("user-profile 放行 " + strCallingPackage + " -> " + decisionDecide.targetPkg
                     + " userId=" + Req.userId(objRequest));
+            emitFiltered(dg, strCallingPackage, iCallingUidOrBinder, decisionDecide.targetPkg,
+                    strActLog, iFlagsLog, "other-user");
             if (logWanted) {
                 LogSink.record(System.currentTimeMillis(), strCallingPackage, iCallingUidOrBinder,
                         decisionDecide.targetPkg, strActLog, strDataLog, strExtrasLog, iFlagsLog, "allow", "other-user");
@@ -577,6 +877,8 @@ public final class StarterHook {
         if (Req.hasFragileContext(objRequest, intent)) {
             Diag.log("adjacent 放行 " + strCallingPackage + " -> " + decisionDecide.targetPkg
                     + " flags=0x" + Integer.toHexString(iFlagsLog));
+            emitFiltered(dg, strCallingPackage, iCallingUidOrBinder, decisionDecide.targetPkg,
+                    strActLog, iFlagsLog, "adjacent");
             if (logWanted) {
                 LogSink.record(System.currentTimeMillis(), strCallingPackage, iCallingUidOrBinder,
                         decisionDecide.targetPkg, strActLog, strDataLog, strExtrasLog, iFlagsLog, "allow", "adjacent");
@@ -590,6 +892,8 @@ public final class StarterHook {
         if (objSnapshot == null) {
             Diag.log("snapshot-fail 放行 " + strCallingPackage + " -> " + decisionDecide.targetPkg);
             LogSink.info("快照失败，直接放行 " + strCallingPackage + " -> " + decisionDecide.targetPkg);
+            emitFiltered(dg, strCallingPackage, iCallingUidOrBinder, decisionDecide.targetPkg,
+                    strActLog, iFlagsLog, "snapshot-fail");
             if (logWanted) {
                 LogSink.record(System.currentTimeMillis(), strCallingPackage, iCallingUidOrBinder,
                         decisionDecide.targetPkg, strActLog, strDataLog, strExtrasLog, iFlagsLog, "allow", "snapshot-fail");
@@ -619,14 +923,31 @@ public final class StarterHook {
         String strToken = TokenRegistry.put(objSnapshot, new Intent(intent), strCallingPackage,
                 decisionDecide.targetPkg, decisionDecide.host, z,
                 uidRecord, pidRecord, realUidRecord, realPidRecord);
-        Intent intentBuildConfirm = Router.buildConfirm(strToken, decisionDecide, strCallingPackage, decisionDecide.targetPkg, decisionDecide.host, strDataLog, z, iRequestCode);
+        // 小程序代理页那一跳的调用方是微信自己，照直显示就成了「微信 想打开 微信」。
+        // 换成刚记下的真实发起方，用户才知道该拦还是该放，点「记住选择」也才有意义。
+        // 注意只替换弹框用的名字：TokenRegistry 里存的仍是真实调用身份，重放不受影响。
+        String strAskCaller = strCallingPackage;
+        if ("appbrand-external".equals(decisionDecide.reason)) {
+            String strOrigin = AppBrandWatch.recent();
+            if (strOrigin != null) {
+                strAskCaller = strOrigin;
+            }
+        }
+        Intent intentBuildConfirm = Router.buildConfirm(strToken, decisionDecide, strAskCaller, decisionDecide.targetPkg, decisionDecide.host, strDataLog, z, iRequestCode);
         if (intentBuildConfirm == null) {
             Diag.log("confirm-null 放行 " + strCallingPackage + " -> " + decisionDecide.targetPkg);
+            emitFiltered(dg, strCallingPackage, iCallingUidOrBinder, decisionDecide.targetPkg,
+                    strActLog, iFlagsLog, "confirm-null");
             if (logWanted) {
                 LogSink.record(System.currentTimeMillis(), strCallingPackage, iCallingUidOrBinder,
                         decisionDecide.targetPkg, strActLog, strDataLog, strExtrasLog, iFlagsLog, "allow", "confirm-null");
             }
             return false;
+        }
+        // 小程序唤起的目标包就是微信本身，显示成「微信」等于没说清要发生什么。
+        // 直接写死「微信小程序」：这是用户唯一需要知道的差别。
+        if ("appbrand-external".equals(decisionDecide.reason)) {
+            intentBuildConfirm.putExtra(K.EXTRA_TARGET_LABEL, "微信小程序");
         }
         // 普通询问也要带上目标页面：用户第一次遇到就能直接选「只对这个页面生效」
         if (intentBuildConfirm.getStringExtra(K.EXTRA_ACT) == null) {
@@ -648,6 +969,23 @@ public final class StarterHook {
             Diag.log("ask " + strCallingPackage + " -> " + decisionDecide.targetPkg
                     + " flags=0x" + Integer.toHexString(iFlagsLog)
                     + " hook=" + (android.os.SystemClock.elapsedRealtime() - tStart) + "ms");
+            // 到这一步确认框才真的发出去了，decision_ask 只能写在这里
+            if (dg) {
+                DiagBus.Ev e = ev("decision_ask", "act");
+                e.caller = strCallingPackage;
+                e.uid = iCallingUidOrBinder;
+                e.target = decisionDecide.targetPkg == null ? "" : decisionDecide.targetPkg;
+                e.act = strActLog == null ? "" : strActLog;
+                e.host = decisionDecide.host == null ? "" : decisionDecide.host;
+                e.comp = componentOf(intent);
+                e.flags = iFlagsLog;
+                e.decision = "ask";
+                e.reason = decisionDecide.reason;
+                e.filter = filterOf(decisionDecide.reason);
+                e.resolved = decisionDecide.targetPkg != null;
+                e.token = "valid";
+                emit(e);
+            }
             // 到这一步才是「真的问了」：记录跟着改道结果走，不再提前写。
             if (logWanted) {
                 LogSink.record(System.currentTimeMillis(), strCallingPackage, iCallingUidOrBinder,
@@ -657,6 +995,8 @@ public final class StarterHook {
         }
         Diag.log("redirect-fail 放行 " + strCallingPackage + " -> " + decisionDecide.targetPkg);
         LogSink.info("改道失败：mRequest.intent 不可写，本次放行");
+        emitFiltered(dg, strCallingPackage, iCallingUidOrBinder, decisionDecide.targetPkg,
+                strActLog, iFlagsLog, "redirect-fail");
         if (logWanted) {
             LogSink.record(System.currentTimeMillis(), strCallingPackage, iCallingUidOrBinder,
                     decisionDecide.targetPkg, strActLog, strDataLog, strExtrasLog, iFlagsLog, "allow", "redirect-fail");

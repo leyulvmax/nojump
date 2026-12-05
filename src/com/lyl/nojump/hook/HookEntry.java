@@ -27,10 +27,21 @@ public class HookEntry implements IXposedHookLoadPackage {
                     boolean core = false;
                     boolean result = false;
                     boolean wake = false;
+                    boolean svc = false;
                     try {
                         PkgCache.setClassLoader(loadPackageParam.classLoader);
                     } catch (Throwable th) {
                         LogSink.error("HookEntry.PkgCache", th);
+                    }
+                    // 诊断开关的初值来自 rules.json：进程刚起时没人调 RuleOps，
+                    // 不在这里同步一次，「上次开着诊断、这次重启」就会静默变成关。
+                    try {
+                        com.lyl.nojump.core.Rules rules0 = com.lyl.nojump.core.RuleStore.get();
+                        if (rules0 != null) {
+                            com.lyl.nojump.core.DiagBus.setEnabledFromConfig(rules0.diag);
+                        }
+                    } catch (Throwable th) {
+                        LogSink.error("HookEntry.DiagBus", th);
                     }
                     // 核心：ActivityStarter 上的拦截点。装不上就没有任何拦截能力。
                     try {
@@ -50,9 +61,16 @@ public class HookEntry implements IXposedHookLoadPackage {
                     } catch (Throwable th) {
                         LogSink.error("HookEntry.WakepathHook", th);
                     }
+                    // 可选：Service 通道观测（微信这类「后台先收到、切回去才起界面」只能在这里看到）
+                    try {
+                        svc = ServiceHook.install(loadPackageParam.classLoader);
+                    } catch (Throwable th) {
+                        LogSink.error("HookEntry.ServiceHook", th);
+                    }
                     if (core) {
                         CircuitBreaker.markBootOk();
-                        Diag.log("hook 装配完成 core=1 result=" + (result ? 1 : 0) + " wakepath=" + (wake ? 1 : 0));
+                        Diag.log("hook 装配完成 core=1 result=" + (result ? 1 : 0)
+                                + " wakepath=" + (wake ? 1 : 0) + " svc=" + (svc ? 1 : 0));
                     } else {
                         // 核心没装上：不删 loading，下次启动 bad+1；连续三次仍装不上就由熔断器禁用，
                         // 免得每台不兼容的机器都在 system_server 里跑一个什么都没挂的模块。

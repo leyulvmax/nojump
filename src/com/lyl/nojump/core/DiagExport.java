@@ -33,6 +33,8 @@ public final class DiagExport {
     /** diag 只取尾部：一次崩溃/一轮排查通常几十行就够，全文可能几千行 */
     private static final int DIAG_LINES = 600;
     private static final int HISTORY_LINES = 300;
+    /** 诊断事件比 history 细碎，但一条复现也很少超过这个数 */
+    private static final int DIAG_ROWS = 300;
 
     private DiagExport() {
     }
@@ -75,6 +77,7 @@ public final class DiagExport {
                 tail(diag, DIAG_LINES, "未读到：需要授予 root，或模块还没启动过"));
         section(sb, "跳转记录 history.jsonl（最近 " + HISTORY_LINES + " 条）",
                 tail(history, HISTORY_LINES, "暂无记录"));
+        section(sb, "诊断事件 diag/events.jsonl（最近 " + DIAG_ROWS + " 条）", diagEvents(ctx));
         section(sb, "规则 rules.json", empty(rules, "暂无规则"));
 
         sb.append("\n————————————\n");
@@ -171,6 +174,83 @@ public final class DiagExport {
     private static void section(StringBuilder sb, String title, String body) {
         sb.append("\n========== ").append(title).append(" ==========\n");
         sb.append(body).append('\n');
+    }
+
+    /**
+     * 诊断事件段。
+     *
+     * 事件本身是一行一个 JSON，直接贴进反馈里没人愿意读，所以这里转成
+     * 「时间 序号 通道 事件 来源→目标 原因」的定宽文本，同时说明读法边界。
+     */
+    private static String diagEvents(Context ctx) {
+        StringBuilder sb = new StringBuilder(1 << 15);
+        long[] meta;
+        java.util.List<DiagReader.Item> items;
+        try {
+            meta = DiagReader.meta(ctx);
+            items = DiagReader.tail(ctx, DIAG_ROWS);
+        } catch (Throwable unused) {
+            return "读取失败";
+        }
+        boolean on;
+        try {
+            on = RuleStore.get() != null && RuleStore.get().diag;
+        } catch (Throwable unused) {
+            on = false;
+        }
+        sb.append("诊断模式 : ").append(on ? "开" : "关").append('\n');
+        sb.append("事件总数 : ").append(meta[0]).append("  队列丢弃 : ").append(meta[1]).append('\n');
+        sb.append("读法     : 有记录只代表执行到了该阶段，不代表目标界面已显示；")
+                .append("无记录不等于没跳转（可能未开启/未经过 Hook/写盘失败）\n\n");
+        if (items.isEmpty()) {
+            sb.append(on ? "暂无事件（开启后需要触发一次跳转）" : "诊断模式未开启").append('\n');
+            return sb.toString();
+        }
+        SimpleDateFormat f = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US);
+        for (int i = 0; i < items.size(); i++) {
+            DiagReader.Item it = items.get(i);
+            sb.append(f.format(new Date(it.t))).append("  #").append(it.seq)
+                    .append("  ").append(it.ch)
+                    .append("  ").append(it.ev);
+            String from = it.caller == null || it.caller.isEmpty() ? "?" : it.caller;
+            String to = it.target == null || it.target.isEmpty()
+                    ? (it.creator == null || it.creator.isEmpty() ? "?" : "pi:" + it.creator)
+                    : it.target;
+            sb.append("  ").append(from).append("->").append(to);
+            if (it.reason != null && it.reason.length() > 0) {
+                sb.append("  ").append(it.reason);
+            }
+            if (it.filter != null && it.filter.length() > 0 && !it.filter.equals(it.reason)) {
+                sb.append(" [").append(it.filter).append(']');
+            }
+            if (it.comp != null && it.comp.length() > 0) {
+                sb.append("  ").append(it.comp);
+            }
+            if (it.err != null && it.err.length() > 0) {
+                sb.append("  !").append(it.err);
+            }
+            sb.append('\n');
+        }
+        return sb.toString();
+    }
+
+    /** 一步到位：拼内容 → 落 Downloads → 拉起分享面板 */
+    public static void share(android.app.Activity act) {
+        try {
+            String text = build(act);
+            String name = fileName();
+            Uri uri = save(act, text, name);
+            if (uri == null) {
+                return;
+            }
+            android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_SEND);
+            intent.setType("text/plain");
+            intent.putExtra(android.content.Intent.EXTRA_STREAM, uri);
+            intent.putExtra(android.content.Intent.EXTRA_SUBJECT, name);
+            intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            act.startActivity(android.content.Intent.createChooser(intent, "导出诊断日志"));
+        } catch (Throwable unused) {
+        }
     }
 
     private static String empty(String str, String fallback) {

@@ -81,6 +81,8 @@ public class MainActivity extends Activity {
     private Toggle sysAppSwitch;
     private Toggle paySwitch;
     private Toggle extrasSwitch;
+    private Toggle diagSwitch;
+    private Toggle appBrandSwitch;
     private LinearLayout logBox;
     /** 记录默认只铺 5 条：30 条全展开会让整页很长，想看全的点「展开全部」 */
     private boolean logExpanded = false;
@@ -859,7 +861,27 @@ public class MainActivity extends Activity {
                 RulesRepo.setLogExtras(MainActivity.this, z);
             }
         });
+        linearLayoutCard.addView(UiKit.divider(this, 18.0f));
+        // 诊断模式与 keepLog 无关：它记的是「Hook 走到了哪一步」，不是拦截记录。
+        // 关着时热路径只有一次 volatile 读，开着才 new 事件对象。
+        this.diagSwitch = addSwitch(linearLayoutCard, Glyph.SEARCH, "跳转诊断模式", "记录 Hook 捕获、解析、过滤和决策过程，仅用于排查问题", this.rules.diag, new Toggle.Listener() {
+            @Override
+            public void onChange(boolean z) {
+                MainActivity.this.rules.diag = z;
+                RulesRepo.setDiag(MainActivity.this, z);
+            }
+        });
         linearLayout.addView(linearLayoutCard);
+
+        linearLayout.addView(UiKit.section(this, "排查"));
+        LinearLayout linearLayoutCardDiag = cardBox();
+        navCard(linearLayoutCardDiag, Glyph.LIST, UiKit.ACCENT, "诊断记录", "看某次跳转进没进 Hook、被什么条件过滤", new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                DiagSheet.open(MainActivity.this);
+            }
+        });
+        linearLayout.addView(linearLayoutCardDiag);
 
         linearLayout.addView(UiKit.section(this, "例外"));
         LinearLayout linearLayoutCard2 = cardBox();
@@ -876,6 +898,16 @@ public class MainActivity extends Activity {
             public void onChange(boolean z) {
                 MainActivity.this.rules.allowPayment = z;
                 RulesRepo.setAllowFlags(MainActivity.this, MainActivity.this.rules.allowSystemApps, z);
+            }
+        });
+        linearLayoutCard2.addView(UiKit.divider(this, 18.0f));
+        // 微信小程序唤起：外部 App 把指令交给微信后，微信在自己进程里起 AppBrandProcessProxyUI，
+        // 调用方和目标都是 com.tencent.mm，普通跨应用判定完全看不到。这条只能靠组件名认。
+        this.appBrandSwitch = addSwitch(linearLayoutCard2, Glyph.PAGE, "微信小程序唤起确认", "外部应用想在微信里打开小程序时先问一句；微信内部自己点小程序不受影响", this.rules.askAppBrand, new Toggle.Listener() {
+            @Override
+            public void onChange(boolean z) {
+                MainActivity.this.rules.askAppBrand = z;
+                RulesRepo.setAskAppBrand(MainActivity.this, z);
             }
         });
         linearLayout.addView(linearLayoutCard2);

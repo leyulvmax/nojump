@@ -33,6 +33,15 @@ public final class Req {
     private static Field fIntentCreatorUid;
     /** ActivityStarter$Request 的类型，用来做整份请求的快照/还原 */
     private static Class<?> requestClass;
+    /**
+     * PendingIntent 来源。
+     *
+     * 微信这类应用被「外部点了一下」拉起时，真正发出 startActivity 的往往是它自己进程
+     * 里的一个 PendingIntent —— caller 与 target 因此都是微信，判定成 same-app 直接放行。
+     * 这个字段是唯一能还原「谁授权了这次启动」的线索：PendingIntent.getCreatorUid()
+     * 指向当初创建它的那个应用。拿不到就是 null，不影响任何既有逻辑。
+     */
+    private static Field fPendingIntent;
 
     private Req() {
     }
@@ -64,6 +73,7 @@ public final class Req {
             fLaunchFlags = findField(type, "launchFlags", "mLaunchFlags");
             fIntentCreatorUid = findField(type, "intentCreatorUid");
             fIntentCreatorPackage = findField(type, "intentCreatorPackage");
+            fPendingIntent = findField(type, "originatingPendingIntent", "mOriginatingPendingIntent", "pendingIntent");
             Diag.log("Req.bind: intent=" + (fIntent != null) + " uid=" + (fCallingUid != null) + " pkg=" + (fCallingPackage != null) + " resultTo=" + (fResultTo != null) + " code=" + (fRequestCode != null) + " user=" + (fUserId != null) + " | Request 字段: " + fieldNames(type));
             return fIntent != null;
         } catch (Throwable th) {
@@ -214,6 +224,26 @@ public final class Req {
 
     public static int realCallingPid(Object obj) {
         return intOf(fRealCallingPid, obj, -1);
+    }
+
+    /**
+     * 这次启动是否由 PendingIntent 代理；返回创建者 uid，没有则 0。
+     *
+     * 只在诊断模式下调用（一次反射 + 一次 getCreatorUid），不进任何判定分支 ——
+     * 「按 creator 拦」是另一个需求，得先确认微信真走这条路。
+     */
+    public static int pendingCreatorUid(Object obj) {
+        try {
+            if (fPendingIntent == null) {
+                return 0;
+            }
+            Object pi = fPendingIntent.get(obj);
+            if (pi instanceof android.app.PendingIntent) {
+                return ((android.app.PendingIntent) pi).getCreatorUid();
+            }
+        } catch (Throwable unused) {
+        }
+        return 0;
     }
 
     /**

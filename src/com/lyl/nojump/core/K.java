@@ -56,6 +56,16 @@ public final class K {
     public static final String EXTRA_OP_EXTRAS = "aj.op_extras";
     /** 移除系统链式启动确认（WakePathChecker 放行） */
     public static final String EXTRA_OP_WAKEPATH = "aj.op_wakepath";
+    /** 跳转诊断模式开关（只影响记录，不影响任何判定） */
+    public static final String EXTRA_OP_DIAG = "aj.op_diag";
+    /** 微信小程序唤起确认（关掉 = 允许外部 App 直接把你送进小程序） */
+    public static final String EXTRA_OP_APPBRAND = "aj.op_appbrand";
+
+    /** 诊断事件目录：events.jsonl（一行一条）+ meta.json（计数） */
+    public static final String DIAG_DIR = "/data/system/appjump/diag";
+    public static final String DIAG_EVENTS = "/data/system/appjump/diag/events.jsonl";
+    public static final String DIAG_META = "/data/system/appjump/diag/meta.json";
+    public static final String OP_CLEAR_DIAG = "clear_diag";
 
     public static final String OWN = "com.lyl.nojump";
     public static final String RULES = "/data/system/appjump/rules.json";

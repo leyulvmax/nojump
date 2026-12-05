@@ -14,7 +14,8 @@
 
 | 版本 | 说明 | 下载 |
 |---|---|---|
-| **v1.8.5** | 最新版 · 竞态修复 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [jsDelivr 直链](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.5/nojump-1.8.5.apk) |
+| **v1.8.6** | 最新版 · 小程序唤起拦截 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [jsDelivr 直链](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.6/nojump-1.8.6.apk) |
+| v1.8.5 | 竞态修复 | [nojump-1.8.5.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.5/nojump-1.8.5.apk) |
 | v1.8.4 | 修复清任务跳转漏拦 | [nojump-1.8.4.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.4/nojump-1.8.4.apk) |
 | v1.8.3 | 界面重做 | [nojump-1.8.3.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.3/nojump-1.8.3.apk) |
 | v1.8.2 | 修复装包跳转 | [nojump-1.8.2.apk](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.2.apk) |
@@ -92,6 +93,17 @@
 ---
 
 ## 更新说明
+
+### v1.8.6
+
+补上一个一直漏着的口子：有些 App 不直接打开微信，而是把「打开某个小程序」的指令塞给微信，让微信自己去开。这一跳的发起方是微信自己，被判成「应用内部跳转」直接放过，所以之前完全拦不到。
+
+- **微信小程序唤起拦截**：外部应用用 `weixin://dl/business` 这类小程序链接把你甩进微信时，现在会在微信起来之前先问一句「XX 想打开 微信小程序」。分得清是哪个应用发起的，不是笼统的一条「微信想打开微信」。微信内部自己点小程序（发现、聊天卡片、扫一扫）完全不受影响。
+- **微信不再先闪一下**：微信收到外部指令后会先起一个透明中转页再跳容器页。以前只认其中一个，另一个漏掉，表现就是「还没点确认，微信加载页已经冒出来了」。现在两个都认，按包名 + 后缀匹配，微信以后再加一层中转也盖得住。
+- **跳转诊断模式**：设置 → 例外 → 跳转诊断，打开后每次跳转记一条事件，包括「被哪个条件过滤掉的」——同应用、同 uid、桌面、系统应用、支付、多候选、小程序代理页，这些以前只在代码里存在、界面上看不见。诊断页可以筛选、看详情、清空、导出。
+- **Service 通道观测**：只 hook Activity 启动的话，App 通过 `startService` / `bindService` 唤醒目标应用是完全看不见的。诊断模式下现在会把对微信、支付宝、淘宝这几个包的 Service 调用也记下来，并且区分是 `startService` 还是 `bindService`。
+
+诊断记录走独立的有界队列异步落盘（2048 条，满了丢最旧的并计数），不在跳转的关键路径上做同步 IO。关掉开关就是一次内存读，没有额外开销。
 
 ### v1.8.5
 
@@ -200,10 +212,10 @@ git push github v1.8.2
 
 ```json
 {
-  "versionCode": 10805,
-  "versionName": "1.8.5",
+  "versionCode": 10806,
+  "versionName": "1.8.6",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.5/nojump-1.8.5.apk",
+  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.6/nojump-1.8.6.apk",
   "note": "本次改了什么"
 }
 ```
@@ -220,7 +232,7 @@ https://gitee.com/leyulvmax/appjump/raw/master/update.json
 
 `versionCode` 比当前安装的大才会提示更新。`urlAlt` 是备用下载地址（可以直接给 APK 直链），弹窗里会多出一行「GitHub 打不开？走备用下载页」。
 
-备用直链用 jsDelivr 并**钉在 tag 上**（`@v1.8.5`）而不是 `@main`：jsDelivr 对分支有缓存，换版本后可能还发旧包；tag 是不可变的，指哪打哪。Gitee 那份停在 1.8.2，只当最后一道兜底 —— 它永远不会再报「有新版本」，不会造成误提示。
+备用直链用 jsDelivr 并**钉在 tag 上**（`@v1.8.6`）而不是 `@main`：jsDelivr 对分支有缓存，换版本后可能还发旧包；tag 是不可变的，指哪打哪。Gitee 那份停在 1.8.2，只当最后一道兜底 —— 它永远不会再报「有新版本」，不会造成误提示。
 
 ---
 

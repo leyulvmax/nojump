@@ -28,6 +28,11 @@ public final class RuleOps {
                 Diag.log("op: clear_log");
                 return;
             }
+            if (K.OP_CLEAR_DIAG.equals(stringExtra)) {
+                DiagBus.clear();
+                Diag.log("op: clear_diag");
+                return;
+            }
             if (K.OP_SYNC.equals(stringExtra)) {
                 // App 侧的镜像和系统侧对不齐时（op 被后台启动限制挡掉、写入失败等），
                 // 以「并集」收拢：宁可多留一条，也不能让用户点过「记住」的规则悄悄消失。
@@ -129,9 +134,16 @@ public final class RuleOps {
             if (intent.hasExtra(K.EXTRA_OP_WAKEPATH)) {
                 rulesLoadFresh.bypassWakepath = intent.getBooleanExtra(K.EXTRA_OP_WAKEPATH, true);
             }
+            if (intent.hasExtra(K.EXTRA_OP_DIAG)) {
+                rulesLoadFresh.diag = intent.getBooleanExtra(K.EXTRA_OP_DIAG, false);
+            }
+            if (intent.hasExtra(K.EXTRA_OP_APPBRAND)) {
+                rulesLoadFresh.askAppBrand = intent.getBooleanExtra(K.EXTRA_OP_APPBRAND, true);
+            }
             Diag.log("op: set_flags enabled=" + rulesLoadFresh.enabled + " logOnly=" + rulesLoadFresh.logOnly
                     + " keepLog=" + rulesLoadFresh.keepLog + " sys=" + rulesLoadFresh.allowSystemApps
-                    + " pay=" + rulesLoadFresh.allowPayment + " wakepath=" + rulesLoadFresh.bypassWakepath);
+                    + " pay=" + rulesLoadFresh.allowPayment + " wakepath=" + rulesLoadFresh.bypassWakepath
+                    + " diag=" + rulesLoadFresh.diag + " appbrand=" + rulesLoadFresh.askAppBrand);
             write(rulesLoadFresh);
         } catch (Throwable th) {
             Diag.log("RuleOps 异常: " + th);
@@ -376,6 +388,9 @@ public final class RuleOps {
             } catch (Throwable unused) {
             }
             RuleStore.invalidate();
+            // 诊断开关跟着配置走：每次落盘都以文件里的值为准，
+            // 这样「App 改了但进程没重启」也能立刻生效或立刻停。
+            DiagBus.setEnabledFromConfig(rules.diag);
         } catch (Throwable th5) {
             Diag.log("RuleOps.write 异常: " + th5);
         }

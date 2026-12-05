@@ -110,7 +110,33 @@ public final class Engine {
         if (packageName == null) {
             return Decision.allow("unresolved", null, null);
         }
+        // 外部 App 唤起微信小程序。
+        //
+        // 实测（Android 13 / 微信 8.x）外部指令进门后微信会连起三跳，调用方全是 com.tencent.mm：
+        //   LauncherUI → .plugin.base.stub.WXBizEntryActivity（dat=weixin://dl/...）→ .plugin.appbrand.*.*ProxyUI
+        // 判 same-app 会把这三跳全放掉，用户看到的就是「没点确认就已经进微信了」。
+        // 所以判据落在内容上：weixin://dl/business 协议 + appbrand 代理页，见 isAppBrandIntent。
+        //
+        // 必须放在 same-app 之前：这些请求的调用方和目标都是 com.tencent.mm，放后面永远走不到。
+        if (isAppBrandIntent(intent, packageName, rules.wxPkg)) {
+            String strProxyAct = activityOfResolved(intent);
+            if (rules.logOnly) {
+                return Decision.allow("logonly:appbrand", packageName, null, strProxyAct);
+            }
+            return rules.askAppBrand
+                    ? Decision.ask("appbrand-external", packageName, null, strProxyAct)
+                    : Decision.allow("appbrand-allowed", packageName, null, strProxyAct);
+        }
         if (packageName.equals(str)) {
+            // 外部 App 刚把「打开小程序」的指令塞给微信，那一跳已经弹框了。此刻微信会用
+            // SAW 权限从后台把自己拽到前台（LauncherUI），调用方和目标都是 com.tencent.mm。
+            // 用户还没做决定，微信不该先闪出来 —— 直接挡掉，等用户点「允许」再走重放。
+            //
+            // 用户点「允许」时重放的是通道 A 的原始请求，那条的 caller 是外部应用，
+            // 不会进这个分支；重放前 AppBrandWatch 会被清空，所以微信随后的正常启动不受影响。
+            if (AppBrandWatch.recent() != null && isWechatLauncher(intent)) {
+                return Decision.block("appbrand-wakeup", packageName, null);
+            }
             return Decision.allow("same-app", packageName, null);
         }
         PkgCache.AppInfo appInfo = PkgCache.appInfo(packageName, i2);
@@ -400,6 +426,69 @@ public final class Engine {
             return HostKey.of(intent.getDataString());
         } catch (Throwable unused) {
             return null;
+        }
+    }
+
+    /**
+     * 这次启动是不是「打开微信小程序」。
+     *
+     * 实测外部 App 唤起小程序要走三跳，每一跳的调用方都是 com.tencent.mm：
+     * <pre>
+     *   微信 → LauncherUI                     普通主界面
+     *   微信 → .plugin.base.stub.WXBizEntryActivity   dat=weixin://dl/...（小程序协议）
+     *   微信 → .plugin.appbrand.*.*ProxyUI      真正的容器代理页
+     * </pre>
+     * 判 same-app 会把三跳全放掉，所以只能认「内容」：
+     * weixin://dl/business 这个协议是微信官方小程序跳转专用的，登录/分享/支付都不带它。
+     */
+    private static boolean isAppBrandIntent(Intent intent, String str, String str2) {
+        try {
+            if (intent == null || str == null) {
+                return false;
+            }
+            if (str2 != null && !str2.equals(str)) {
+                return false;
+            }
+            ComponentName component = intent.getComponent();
+            if (component != null) {
+                String className = component.getClassName();
+                if (className != null && className.contains(".plugin.appbrand.")
+                        && className.endsWith("ProxyUI")) {
+                    return true;
+                }
+            }
+            return isMiniProgramUri(intent.getData());
+        } catch (Throwable unused) {
+            return false;
+        }
+    }
+
+    /** 微信主界面。外部唤起小程序的第二跳就是它 */
+    private static boolean isWechatLauncher(Intent intent) {
+        try {
+            ComponentName component = intent == null ? null : intent.getComponent();
+            String className = component == null ? null : component.getClassName();
+            return className != null && className.equals("com.tencent.mm.ui.LauncherUI");
+        } catch (Throwable unused) {
+            return false;
+        }
+    }
+
+    /** weixin://dl/business/... 或 weixin://dl/businessPay —— 小程序跳转专用 */
+    private static boolean isMiniProgramUri(android.net.Uri uri) {
+        try {
+            if (uri == null) {
+                return false;
+            }
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (!"weixin".equalsIgnoreCase(scheme) || !"dl".equalsIgnoreCase(host)) {
+                return false;
+            }
+            String path = uri.getPath();
+            return path != null && path.toLowerCase().indexOf("business") >= 0;
+        } catch (Throwable unused) {
+            return false;
         }
     }
 

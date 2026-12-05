@@ -33,6 +33,23 @@ public class Rules {
      * 只在 {@link #enabled} 打开时生效：模块自己关掉/熔断时必须把这道系统保护还回去。
      */
     public boolean bypassWakepath = true;
+    /**
+     * 跳转诊断模式：把 Hook 捕获、解析、过滤、决策、重放各阶段写成可解析的事件。
+     *
+     * 与 keepLog 完全正交 —— 它不受「记录拦截日志」影响，也不往 history 里塞东西。
+     * 默认关：关着时热路径只有一次 volatile 读，不构造对象。
+     */
+    public boolean diag = false;
+    /**
+     * 微信小程序唤起确认。
+     *
+     * 外部 App 把「打开某小程序」的指令交给微信时，微信会在自己进程里起
+     * {@code .plugin.appbrand.ipc.AppBrandProcessProxyUI} 这个透明代理页，再由此拉起 AppBrandUI。
+     * 微信内部自己点小程序（聊天卡片、发现、扫一扫）**不经过**这个代理页，所以它是外部唤起的确切标志。
+     *
+     * 关掉等于允许「点一个广告就直接进小程序」。
+     */
+    public boolean askAppBrand = true;
     public int wxPayCmd = 5;
     public String wxPkg = "com.tencent.mm";
     public String aliPkg = "com.eg.android.AlipayGphone";
@@ -225,6 +242,8 @@ public class Rules {
             rulesDefaults.keepLog = jSONObject.optBoolean("keepLog", true);
             rulesDefaults.logExtras = jSONObject.optBoolean("logExtras", false);
             rulesDefaults.bypassWakepath = jSONObject.optBoolean("bypassWakepath", true);
+            rulesDefaults.diag = jSONObject.optBoolean("diag", false);
+            rulesDefaults.askAppBrand = jSONObject.optBoolean("askAppBrand", true);
             rulesDefaults.wxPayCmd = jSONObject.optInt("wxPayCmd", 5);
             rulesDefaults.wxPkg = jSONObject.optString("wxPkg", "com.tencent.mm");
             rulesDefaults.aliPkg = jSONObject.optString("aliPkg", "com.eg.android.AlipayGphone");
@@ -387,6 +406,8 @@ public class Rules {
             jSONObject.put("keepLog", this.keepLog);
             jSONObject.put("logExtras", this.logExtras);
             jSONObject.put("bypassWakepath", this.bypassWakepath);
+            jSONObject.put("diag", this.diag);
+            jSONObject.put("askAppBrand", this.askAppBrand);
             jSONObject.put("wxPayCmd", this.wxPayCmd);
             jSONObject.put("wxPkg", this.wxPkg);
             jSONObject.put("aliPkg", this.aliPkg);
