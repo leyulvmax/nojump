@@ -946,9 +946,9 @@ public final class StarterHook {
             return false;
         }
         // 小程序唤起的目标包就是微信本身，显示成「微信」等于没说清要发生什么。
-        // 直接写死「微信小程序」：这是用户唯一需要知道的差别。
+        // 写成「微信（小程序）」：既表明还是微信，又点出这次是小程序。
         if ("appbrand-external".equals(decisionDecide.reason)) {
-            intentBuildConfirm.putExtra(K.EXTRA_TARGET_LABEL, "微信小程序");
+            intentBuildConfirm.putExtra(K.EXTRA_TARGET_LABEL, "微信（小程序）");
         }
         // 普通询问也要带上目标页面：用户第一次遇到就能直接选「只对这个页面生效」
         if (intentBuildConfirm.getStringExtra(K.EXTRA_ACT) == null) {

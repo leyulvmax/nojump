@@ -14,7 +14,8 @@
 
 | 版本 | 说明 | 下载 |
 |---|---|---|
-| **v1.8.8** | 最新版 · 小程序不再闪白、不必拒绝两次 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [jsDelivr 直链](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.8/nojump-1.8.8.apk) |
+| **v1.8.9** | 最新版 · 小程序规则所有入口都生效、点规则看详情 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [jsDelivr 直链](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.9/nojump-1.8.9.apk) |
+| v1.8.8 | 小程序不再闪白、不必拒绝两次 | [nojump-1.8.8.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.8/nojump-1.8.8.apk) |
 | v1.8.7 | 商店跳转可拦 | [nojump-1.8.7.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.7/nojump-1.8.7.apk) |
 | v1.8.6 | 小程序唤起拦截 | [nojump-1.8.6.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.6/nojump-1.8.6.apk) |
 | v1.8.5 | 竞态修复 | [nojump-1.8.5.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.5/nojump-1.8.5.apk) |
@@ -95,6 +96,16 @@
 ---
 
 ## 更新说明
+
+### v1.8.9
+
+这一版修的是「规则明明存了，换个入口又问一遍」，顺手把规则的查看方式改了。
+
+- **小程序页面级规则覆盖所有入口**：外部唤起小程序时，微信除了两条代理页，还会先落一个中转页 —— 冷启动是 `plugin.base.stub.WXBizEntryActivity`，走自定义 scheme 时是 `plugin.base.stub.WXCustomSchemeEntryActivity`。这两个之前不归 `plugin.appbrand.*`，页面级规则按全类名存下去就只对其中一条通道生效，下回微信换了路又问一遍。现在只把这两个具体中转页折进 `com.tencent.mm.plugin.appbrand.*`，不动 `plugin.base.stub.` 整包（那包里还有登录、分享回跳页），实测冷启动与「微信已在后台」两条路都只问一次。
+- **目标名写「微信（小程序）」**：确认框里目标应用名、规则页那一条都改成这个写法，一眼能分清是进小程序还是进微信本体；`目标 Activity` 那行仍显示真实类名，不再跟着变成中文名。
+- **「相同应用之间的所有跳转」回到包级语义**：它就是「来源应用跳到微信任何页面都按这条处理」，不再被读成「只拦小程序」。页面级只管小程序那一类页面，两者的边界在确认框里写清楚了。
+- **点规则看详情，删除键在卡片里**：以前只有右侧「允许 / 拦截」两个小字能删，既不像能点、又容易误删。现在点整行弹一张居中卡片，列出动作、来源与目标（应用名 + 包名）、页面全类名（可长按复制）、网站、分组，以及「所在分组已停用，这条现在不生效」的提示；删除是卡片底部单独一颗红色按钮，和「关闭」并排，后果一眼可见。
+- 规则页副标题同步改成「点组名展开或收起；点一条规则可以看详情、删掉它」。
 
 ### v1.8.8
 
@@ -237,10 +248,10 @@ git push github v1.8.2
 
 ```json
 {
-  "versionCode": 10808,
-  "versionName": "1.8.8",
+  "versionCode": 10809,
+  "versionName": "1.8.9",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.8/nojump-1.8.8.apk",
+  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.9/nojump-1.8.9.apk",
   "note": "本次改了什么"
 }
 ```
@@ -257,7 +268,7 @@ https://gitee.com/leyulvmax/appjump/raw/master/update.json
 
 `versionCode` 比当前安装的大才会提示更新。`urlAlt` 是备用下载地址（可以直接给 APK 直链），弹窗里会多出一行「GitHub 打不开？走备用下载页」。
 
-备用直链用 jsDelivr 并**钉在 tag 上**（`@v1.8.8`）而不是 `@main`：jsDelivr 对分支有缓存，换版本后可能还发旧包；tag 是不可变的，指哪打哪。Gitee 那份停在 1.8.2，只当最后一道兜底 —— 它永远不会再报「有新版本」，不会造成误提示。
+备用直链用 jsDelivr 并**钉在 tag 上**（`@v1.8.9`）而不是 `@main`：jsDelivr 对分支有缓存，换版本后可能还发旧包；tag 是不可变的，指哪打哪。Gitee 那份停在 1.8.2，只当最后一道兜底 —— 它永远不会再报「有新版本」，不会造成误提示。
 
 ---
 

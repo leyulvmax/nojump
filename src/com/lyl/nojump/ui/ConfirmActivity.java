@@ -383,7 +383,7 @@ public class ConfirmActivity extends Activity {
         LinearLayout linearLayoutChips = UiKit.column(this);
         linearLayoutChips.setGravity(Gravity.CENTER_HORIZONTAL);
         if (this.act != null && this.act.length() > 0) {
-            linearLayoutChips.addView(chip("目标 Activity: " + Rules.shortAct(this.act), iMaxWidth));
+            linearLayoutChips.addView(chip("目标 Activity: " + Rules.actClassName(this.act), iMaxWidth));
         }
         if (this.host != null && this.host.length() > 0 && !"*".equals(this.host)) {
             TextView textViewHost = chip("域名: " + this.host, iMaxWidth);
@@ -500,14 +500,24 @@ public class ConfirmActivity extends Activity {
 
         String strCallerName = label(this.callerPkg);
         String strTargetName = targetName();
+        // 这个名字给「相同应用之间」那一项用：目标是微信，就别写成「微信（小程序）」——
+        // 用户选这一项的意思是「这个应用以后跳微信都拦」，跟小程序不是一回事。
+        String strTargetAppName = label(this.targetPkg);
+        if (strTargetAppName == null || strTargetAppName.length() == 0) {
+            strTargetAppName = strTargetName;
+        }
         boolean zHasAct = this.act != null && this.act.length() > 0;
         if (zHasAct) {
-            addScopeRow(linearLayoutCard, SCOPE_PAGE, "仅相同目标页面",
-                    "只对「" + strTargetName + "」的 " + Rules.shortAct(this.act) + " 生效");
+            // 小程序那些入口页 / 代理页会被折成一条通配，说清楚它是「只拦小程序」，
+            // 免得用户以为把微信整个应用都拦了。
+            String strPageSub = com.lyl.nojump.core.Rules.isMiniProgramAct(this.act)
+                    ? "只拦「" + strTargetAppName + "」里的小程序页面，微信其它页面不受影响"
+                    : "只对「" + strTargetName + "」的 " + Rules.shortAct(this.act) + " 生效";
+            addScopeRow(linearLayoutCard, SCOPE_PAGE, "仅相同目标页面", strPageSub);
             linearLayoutCard.addView(UiKit.divider(this, 45.0f));
         }
         addScopeRow(linearLayoutCard, SCOPE_APP, "相同应用之间的所有跳转",
-                "从「" + strCallerName + "」跳到「" + strTargetName + "」都生效");
+                "从「" + strCallerName + "」跳到「" + strTargetAppName + "」的所有页面都拦");
         linearLayoutCard.addView(UiKit.divider(this, 45.0f));
         addScopeRow(linearLayoutCard, SCOPE_ANY, "该应用以后跳转到任何应用",
                 "「" + strCallerName + "」的跳转一律自动处理");

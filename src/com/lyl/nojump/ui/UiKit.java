@@ -354,6 +354,16 @@ public final class UiKit {
         return textView;
     }
 
+    /** 危险操作按钮（删除、清空）：浅红底红字，和主按钮一样高，放在同一行里不会矮一截 */
+    public static TextView dangerButton(Context context, CharSequence charSequence) {
+        TextView textView = text(context, charSequence, 15.0f, DANGER, true);
+        textView.setGravity(17);
+        textView.setClickable(true);
+        textView.setMinHeight(dp(context, 50.0f));
+        textView.setBackground(ripple(tonal(context, 26.0f, DANGER_SOFT), alpha(DANGER, 0.16f)));
+        return textView;
+    }
+
     /** 小胶囊（版本号之类） */
     public static TextView pill(Context context, CharSequence charSequence, int i, int i2) {
         TextView textView = text(context, charSequence, 11.5f, i2, true);

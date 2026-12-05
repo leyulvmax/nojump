@@ -38,6 +38,17 @@ public final class AppBrandRuleTest {
         eqStr(Rules.canonicalAct("com.tencent.mm.ui.LauncherUI"), "com.tencent.mm.ui.LauncherUI", "launcher untouched");
         eqStr(Rules.canonicalAct(null), null, "null untouched");
 
+        // 外部唤起时先落的中转页也算「打开小程序」，否则页面级规则换个落点就漏
+        String bizEntry = "com.tencent.mm.plugin.base.stub.WXBizEntryActivity";
+        String schemeEntry = "com.tencent.mm.plugin.base.stub.WXCustomSchemeEntryActivity";
+        eqStr(Rules.canonicalAct(bizEntry), canonical, "canonical biz entry");
+        eqStr(Rules.canonicalAct(schemeEntry), canonical, "canonical scheme entry");
+        // 同一个 stub 包里的登录 / 分享回跳页不能跟着折进去
+        eqStr(Rules.canonicalAct("com.tencent.mm.plugin.base.stub.WXEntryActivity"),
+                "com.tencent.mm.plugin.base.stub.WXEntryActivity", "other stub pages untouched");
+        check(Rules.isMiniProgramAct(bizEntry) && Rules.isMiniProgramAct(launch), "isMiniProgramAct true");
+        check(!Rules.isMiniProgramAct("com.tencent.mm.ui.LauncherUI"), "isMiniProgramAct false");
+
         // 存成归一形式的规则：微信换哪条通道都命中
         Rules rules = new Rules();
         rules.rules.add(new Rules.Rule("cn.wenyu.bodian", "com.tencent.mm", "*", canonical, false));
@@ -60,7 +71,16 @@ public final class AppBrandRuleTest {
         check(plain.findActRule("com.src", "com.dst", "com.dst.Home", null) == null, "plain pages stay exact");
 
         // 界面显示
-        eqStr(Rules.shortAct(canonical), "微信小程序", "short name");
+        eqStr(Rules.shortAct(canonical), "微信（小程序）", "short name");
+        eqStr(Rules.shortAct(schemeEntry), "微信（小程序）", "short name for entry page");
+
+        // 由中转页存下来的规则，也要能命中代理页（反过来同理）
+        Rules cross = new Rules();
+        cross.rules.add(new Rules.Rule("com.lyl.wxjump", "com.tencent.mm", "*", schemeEntry, false));
+        eqStr(cross.findActRule("com.lyl.wxjump", "com.tencent.mm", launch, null), "rule:block", "entry rule hits proxy");
+        eqStr(cross.findActRule("com.lyl.wxjump", "com.tencent.mm", bizEntry, null), "rule:block", "entry rule hits other entry");
+        check(cross.findActRule("com.lyl.wxjump", "com.tencent.mm", "com.tencent.mm.ui.LauncherUI", null) == null,
+                "entry rule leaves LauncherUI alone");
 
         // v8 迁移：老配置里两条重复的小程序页面规则，合并成一条
         List<Rules.Rule> list = new ArrayList<Rules.Rule>();

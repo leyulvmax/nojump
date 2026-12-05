@@ -1,7 +1,7 @@
 {
-  "versionCode": 10808,
-  "versionName": "1.8.8",
+  "versionCode": 10809,
+  "versionName": "1.8.9",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.8/nojump-1.8.8.apk",
-  "note": "小程序链路三处修正：确认框弹出前不再闪一下微信；页面级规则一次保存对所有代理页生效，不用再拒绝两次；「保存为规则」后不再重复询问。支付宝广告不再静默跳转，只放行扫一扫与付款码。规则页与诊断记录页改成整页二级界面。"
+  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.9/nojump-1.8.9.apk",
+  "note": "小程序的「仅相同目标页面」现在覆盖所有唤起入口，中转页也一起折进小程序这一类，不会再有某条通道漏掉。点一条规则会弹出居中卡片，能看到动作、来源与目标包名、页面全类名，删除键也在卡片里，不用再找右边那两个小字。"
 }

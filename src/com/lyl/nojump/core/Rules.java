@@ -188,6 +188,22 @@ public class Rules {
     private static final String WX_APPBRAND_PREFIX = "com.tencent.mm.plugin.appbrand.";
 
     /**
+     * 「打开小程序」的中转页。
+     *
+     * 外部应用发 {@code weixin://dl/business/...} 进来，微信第一跳并不一定落在 appbrand
+     * 的代理页上，实测常常先落到这两个 stub 页面（具体落哪个跟微信进程状态有关）。
+     * 它们和小程序代理页是同一件事，用户视角就是「打开小程序」，所以一起折进
+     * {@link #WX_APPBRAND_PREFIX} 通配 —— 否则按「仅相同目标页面」保存的规则只认其中
+     * 一个，微信换了落点就又问一次，等于又要拒绝两次。
+     *
+     * 只列这两个具体类，不折整个 plugin.base.stub：那个包里还有登录、分享、支付的回跳页。
+     */
+    private static final String[] WX_MINI_ENTRY = {
+            "com.tencent.mm.plugin.base.stub.WXBizEntryActivity",
+            "com.tencent.mm.plugin.base.stub.WXCustomSchemeEntryActivity",
+    };
+
+    /**
      * v8 迁移：小程序页面级规则并成一条。
      *
      * 1.8.7 之前按全类名精确匹配，同一个诉求会存出两条（LaunchProxyUI / ProcessProxyUI），
@@ -214,12 +230,43 @@ public class Rules {
         list.addAll(out);
     }
 
-    /** 把小程序内部页面折成一个通配 act，其它页面原样返回 */
+    /**
+     * 把「打开小程序」这一件事涉及的页面折成一个通配 act，其它页面原样返回。
+     *
+     * 折进去的有：appbrand 的代理页 / 容器页，以及外部唤起时先落的那两个 stub 中转页。
+     * 这样「仅相同目标页面」存出来的一条规则，微信无论从哪个入口、哪条通道进来都命中，
+     * 同时不会波及微信的登录、分享、支付页面 —— 它们不在这个前缀里。
+     */
     public static String canonicalAct(String str) {
-        if (str == null || !str.startsWith(WX_APPBRAND_PREFIX)) {
-            return str;
+        if (str == null) {
+            return null;
         }
-        return WX_APPBRAND_PREFIX + "*";
+        if (str.startsWith(WX_APPBRAND_PREFIX)) {
+            return WX_APPBRAND_PREFIX + "*";
+        }
+        if (isWechatMiniEntry(str)) {
+            return WX_APPBRAND_PREFIX + "*";
+        }
+        return str;
+    }
+
+    /** 这个页面是不是「打开小程序」那一类（页面级规则会被折成一条通配） */
+    public static boolean isMiniProgramAct(String str) {
+        String strCanon = canonicalAct(str);
+        return strCanon != null && strCanon.startsWith(WX_APPBRAND_PREFIX);
+    }
+
+    /** 是不是外部唤起小程序时先落的那个中转页（见 {@link #WX_MINI_ENTRY}） */
+    public static boolean isWechatMiniEntry(String str) {
+        if (str == null) {
+            return false;
+        }
+        for (int i = 0; i < WX_MINI_ENTRY.length; i++) {
+            if (WX_MINI_ENTRY[i].equals(str)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static boolean actMatches(String str, String str2) {
@@ -253,8 +300,25 @@ public class Rules {
         if ("*".equals(str)) {
             return "整个应用";
         }
-        if ((WX_APPBRAND_PREFIX + "*").equals(str)) {
-            return "微信小程序";
+        if ((WX_APPBRAND_PREFIX + "*").equals(str) || isWechatMiniEntry(str)) {
+            return "微信（小程序）";
+        }
+        int iLastIndexOf = str.lastIndexOf('.');
+        return iLastIndexOf >= 0 ? str.substring(iLastIndexOf + 1) : str;
+    }
+
+    /**
+     * 全类名的末段，不带别名 —— 给「目标 Activity:」那一行用。
+     *
+     * {@link #shortAct} 会把小程序那一类页面显示成「微信（小程序）」，放在应用名下面还挺清楚，
+     * 但放在「目标 Activity:」后面就变成「目标 Activity: 微信（小程序）」，等于没说。
+     */
+    public static String actClassName(String str) {
+        if (str == null || str.isEmpty()) {
+            return "";
+        }
+        if ("*".equals(str) || str.endsWith("*")) {
+            return isMiniProgramAct(str) ? "小程序页面" : "*";
         }
         int iLastIndexOf = str.lastIndexOf('.');
         return iLastIndexOf >= 0 ? str.substring(iLastIndexOf + 1) : str;

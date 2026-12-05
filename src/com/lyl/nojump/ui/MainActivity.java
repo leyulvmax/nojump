@@ -19,6 +19,7 @@ import android.os.Handler;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
@@ -1625,16 +1626,101 @@ public class MainActivity extends Activity {
         linearLayoutRow.addView(linearLayoutColumn, new LinearLayout.LayoutParams(0, -2, 1.0f));
         TextView textViewAction = UiKit.text(this, rule.allow ? "允许" : "拦截", 12.0f, rule.allow ? UiKit.OK : UiKit.DANGER, true);
         textViewAction.setPadding(UiKit.dp(this, 8.0f), UiKit.dp(this, 6.0f), UiKit.dp(this, 4.0f), UiKit.dp(this, 6.0f));
-        textViewAction.setOnClickListener(new View.OnClickListener() {
+        linearLayoutRow.addView(textViewAction);
+        // 整行可点开详情。之前只有右边那两个小字能删，既不像能点、也容易误删
+        linearLayoutRow.setBackground(UiKit.ripple(UiKit.tonal(this, 0.0f, 0), UiKit.alpha(UiKit.INK, 0.05f)));
+        linearLayoutRow.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
+                showRuleDialog(rule);
+            }
+        });
+        return linearLayoutRow;
+    }
+
+    /** 点一条规则：居中弹一张详情卡，删除是卡里单独的按钮，不再藏在右边的状态字上 */
+    private void showRuleDialog(final Rules.Rule rule) {
+        boolean zAct = rule.isActRule();
+        String strAction = rule.allow ? "允许" : "拦截";
+        String strScope = zAct ? "仅 " + Rules.shortAct(rule.act) : "整个应用";
+        Sheet sheet = Sheet.center(this, shortName(rule.src) + "  →  " + shortName(rule.dst),
+                strAction + " · " + strScope);
+        LinearLayout linearLayoutColumn = UiKit.column(this);
+        int iDp = UiKit.dp(this, 20.0f);
+        linearLayoutColumn.setPadding(iDp, 0, iDp, UiKit.dp(this, 2.0f));
+
+        addRuleDetail(linearLayoutColumn, "动作", rule.allow ? "允许 · 直接放行" : "拦截 · 挡住这次跳转",
+                rule.allow ? UiKit.OK : UiKit.DANGER);
+        if (rule.host != null && !"*".equals(rule.host)) {
+            addRuleDetail(linearLayoutColumn, "网站", rule.host, UiKit.INK);
+        }
+        addRuleDetail(linearLayoutColumn, "来源", pkgText(rule.src), UiKit.INK);
+        addRuleDetail(linearLayoutColumn, "目标", pkgText(rule.dst), UiKit.INK);
+        if (zAct) {
+            // 全类名四五十个字符，右对齐会从中间硬折行（LaunchAct / ivity），单独占一行左对齐
+            addRuleBlock(linearLayoutColumn, "页面 · " + Rules.shortAct(rule.act), rule.act);
+        }
+        if (rule.group != null && !rule.group.isEmpty()) {
+            addRuleDetail(linearLayoutColumn, "分组", rule.group, UiKit.INK);
+        }
+        if (!this.rules.groupEnabled(rule.group)) {
+            // 组停用时规则不生效，这里必须说清楚，否则用户会以为删了也没用
+            addRuleDetail(linearLayoutColumn, "状态", "所在分组已停用，这条现在不生效", UiKit.INK3);
+        }
+        sheet.content(linearLayoutColumn);
+        sheet.buttons("关闭", null, "删除这条规则", new Runnable() {
+            @Override
+            public void run() {
                 RulesRepo.delRule(MainActivity.this, rule);
                 MainActivity.this.rules.rules.remove(rule);
                 MainActivity.this.refresh();
+                MainActivity.this.toast("已删除这条规则");
             }
-        });
-        linearLayoutRow.addView(textViewAction);
-        return linearLayoutRow;
+        }, true);
+        sheet.show();
+    }
+
+    /** 详情卡里的一行：左边灰标签，右边值（包名这类长文本自己折行） */
+    private void addRuleDetail(LinearLayout linearLayoutColumn, String strLabel, String strValue, int iColor) {
+        if (linearLayoutColumn.getChildCount() > 0) {
+            linearLayoutColumn.addView(UiKit.divider(this, 0.0f));
+        }
+        LinearLayout linearLayoutRow = UiKit.row(this);
+        linearLayoutRow.setPadding(0, UiKit.dp(this, 10.0f), 0, UiKit.dp(this, 10.0f));
+        linearLayoutRow.addView(UiKit.text(this, strLabel, 12.0f, UiKit.INK3, false));
+        linearLayoutRow.addView(UiKit.gap(this, 18.0f));
+        TextView textViewValue = UiKit.text(this, strValue, 12.5f, iColor, false);
+        textViewValue.setGravity(Gravity.END);
+        linearLayoutRow.addView(textViewValue, new LinearLayout.LayoutParams(0, -2, 1.0f));
+        linearLayoutColumn.addView(linearLayoutRow);
+    }
+
+    /** 详情卡里的长文本行：标签在上、内容在下左对齐，可长按复制（类名、包名常要拿去搜） */
+    private void addRuleBlock(LinearLayout linearLayoutColumn, String strLabel, String strValue) {
+        if (linearLayoutColumn.getChildCount() > 0) {
+            linearLayoutColumn.addView(UiKit.divider(this, 0.0f));
+        }
+        LinearLayout linearLayoutBox = UiKit.column(this);
+        linearLayoutBox.setPadding(0, UiKit.dp(this, 10.0f), 0, UiKit.dp(this, 10.0f));
+        linearLayoutBox.addView(UiKit.text(this, strLabel, 12.0f, UiKit.INK3, false));
+        TextView textViewValue = UiKit.text(this, strValue, 11.5f, UiKit.INK2, false);
+        textViewValue.setTextIsSelectable(true);
+        LinearLayout.LayoutParams layoutParamsValue = new LinearLayout.LayoutParams(-1, -2);
+        layoutParamsValue.topMargin = UiKit.dp(this, 4.0f);
+        linearLayoutBox.addView(textViewValue, layoutParamsValue);
+        linearLayoutColumn.addView(linearLayoutBox);
+    }
+
+    /** 「应用名 + 包名」两行；名字就等于包名时只写一行，免得同一串出现两遍 */
+    private String pkgText(String strPkg) {
+        if (strPkg == null || strPkg.isEmpty()) {
+            return "系统";
+        }
+        String strLabel = shortName(strPkg);
+        if (strLabel.equals(strPkg)) {
+            return strPkg;
+        }
+        return strLabel + "\n" + strPkg;
     }
 
     // ---------------------------------------------------------------- 弹层
@@ -2126,7 +2212,7 @@ public class MainActivity extends Activity {
      */
     private void showRules() {
         final SubPage page = SubPage.open(this, this.root, this.insetTop, this.insetBottom, "规则",
-                "点组名展开或收起；导入的规则按文件名分组，可以整组关掉");
+                "点组名展开或收起；点一条规则可以看详情、删掉它");
 
         LinearLayout linearLayoutColumn = UiKit.column(this);
         int iDp = UiKit.dp(this, 18.0f);
