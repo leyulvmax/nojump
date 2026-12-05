@@ -448,6 +448,21 @@ public final class Req {
      *
      * ActivityStarter 的 mRequest 只有一个实例，执行完 onExecutionComplete() 会 reset() 原地清空并复用，
      * 存它的引用等于存了个空壳。所以这里 new 一个同类型对象，把每个字段搬过去。
+     *
+     * 成功判据只有一条，而且是「引用同一」级别：快照里的 intent 必须就是源对象里那个 Intent。
+     * 以前是「任意一个字段复制成功就算成功」，于是 intent 没搬过来（构造器/字段名变了）时
+     * 也会被当成有效快照，用户点「确定放行」后重放的是一个空请求。
+     *
+     * 字段分两类，不是一视同仁：
+     * - 硬性：intent。它是重放的载体，缺了就没有任何东西可以还原，直接判失败；
+     * - 软性：callingUid / realCallingUid / callingPid / resultTo / resultWho /
+     *   requestCode / activityOptions / userId / launchFlags。这些在部分 ROM 上是 final，
+     *   反射写不进去属于「预期内的能力缺失」，运行期有对应补偿（身份用 Entry 里记下的那一份，
+     *   resultTo 缺失会在重放时单独告警），判失败反而会把整类询问变成静默放行。
+     *   但绝不静默：具体哪几个字段没搬过去，会写进诊断日志。
+     *
+     * 字段名按 {@link #bind} 的绑定结果判断，不假设某一版的字段名 —— 各 Android 版本的
+     * Request 字段集合本来就不一样（Android 16 多了 intentCreator*），绑不上的字段自然不存在。
      */
     public static Object copyRequest(Object src) {
         if (src == null || requestClass == null) {
@@ -457,10 +472,25 @@ public final class Req {
             Constructor<?> constructor = requestClass.getDeclaredConstructor();
             constructor.setAccessible(true);
             Object dst = constructor.newInstance();
-            if (!copyFields(src, dst)) {
+            String missed = copyFields(src, dst);
+            Intent want = intent(src);
+            if (want == null || intent(dst) != want) {
+                Diag.log("Request 快照失败：intent 未复制" + (missed == null ? "" : "（不可写：" + missed + "）"));
                 return null;
             }
-            return Intent.class.isInstance(intent(dst)) ? dst : null;
+            // for-result 请求的 resultTo 也是硬性的：它没搬过去，用户点「确定放行」后
+            // 目标应用起来了、跑完了，结果却回不到原调用方 —— 表现就是「授权完返回，
+            // 游戏说取消了授权」。宁可这次不弹框（原请求照常执行，结果链路完好），
+            // 也不要弹了框再重放一个拿不到结果的请求。
+            Object resultTo = resultToObj(src);
+            if (resultTo != null && resultToObj(dst) != resultTo) {
+                Diag.log("Request 快照失败：resultTo 未复制，放弃询问");
+                return null;
+            }
+            if (missed != null) {
+                Diag.once("快照部分字段不可写：" + missed);
+            }
+            return dst;
         } catch (Throwable th) {
             LogSink.error("Req.copyRequest", th);
             Diag.log("Request 快照失败: " + th);
@@ -468,9 +498,26 @@ public final class Req {
         }
     }
 
-    /** 把快照写回当前请求：字段级还原，等于把这次启动换成「当初那一模一样的一次」 */
+    /**
+     * 把快照写回当前请求：字段级还原，等于把这次启动换成「当初那一模一样的一次」。
+     *
+     * 返回值同样是「intent 是否真的换回去了」，而不是「任意字段写成功」。
+     * 调用方拿 false 会走「仅恢复 Intent」的兜底路径，那条路径至少能让目标起来。
+     */
     public static boolean copyInto(Object src, Object dst) {
-        return src != null && dst != null && copyFields(src, dst);
+        if (src == null || dst == null) {
+            return false;
+        }
+        String missed = copyFields(src, dst);
+        Intent want = intent(src);
+        if (want == null || intent(dst) != want) {
+            Diag.log("重放：整份请求未还原" + (missed == null ? "" : "（不可写：" + missed + "）"));
+            return false;
+        }
+        if (missed != null) {
+            Diag.once("重放：部分字段不可写 " + missed);
+        }
+        return true;
     }
 
     /**
@@ -554,8 +601,18 @@ public final class Req {
         setNull(fIntentCreatorPackage, obj);
     }
 
-    private static boolean copyFields(Object src, Object dst) {
-        boolean zAny = false;
+    /**
+     * 逐字段搬运，返回搬不动的字段名（逗号分隔），全部成功返回 null。
+     *
+     * 「搬不动」和「字段不存在」要分开：不存在的字段在 bind 阶段就没绑上，
+     * 这里遍历的是源对象实际拥有的字段，绑不上的自然不会出现在结果里。
+     *
+     * 目标对象往往是 system_server 复用了很多次的那个 Request，写不进去的字段会留着
+     * 上一次启动的数据（比如上一次的 resultTo），所以非 final 字段写失败时顺手抹成默认值 ——
+     * 宁可让这次重放显式缺字段（有日志、有兜底），也不要把别人的请求串进来。
+     */
+    private static String copyFields(Object src, Object dst) {
+        StringBuilder missed = null;
         try {
             Class<?> cls = src.getClass();
             while (cls != null && cls != Object.class) {
@@ -563,12 +620,21 @@ public final class Req {
                     if (Modifier.isStatic(field.getModifiers())) {
                         continue;
                     }
+                    Object value;
                     try {
                         field.setAccessible(true);
-                        field.set(dst, field.get(src));
-                        zAny = true;
-                    } catch (Throwable unused) {
-                        // final 字段之类，跳过即可
+                        value = field.get(src);
+                    } catch (Throwable th) {
+                        missed = appendMissed(missed, field.getName());
+                        continue;
+                    }
+                    try {
+                        field.set(dst, value);
+                    } catch (Throwable th) {
+                        missed = appendMissed(missed, field.getName());
+                        if (!Modifier.isFinal(field.getModifiers())) {
+                            resetField(dst, field);
+                        }
                     }
                 }
                 cls = cls.getSuperclass();
@@ -576,7 +642,31 @@ public final class Req {
         } catch (Throwable th) {
             LogSink.error("Req.copyFields", th);
         }
-        return zAny;
+        return missed == null ? null : missed.toString();
+    }
+
+    private static StringBuilder appendMissed(StringBuilder sb, String str) {
+        if (sb == null) {
+            return new StringBuilder(str);
+        }
+        return sb.append(',').append(str);
+    }
+
+    /** 把非 final 字段抹成默认值，清掉复用对象里上一次请求的残留 */
+    private static void resetField(Object obj, Field field) {
+        try {
+            Class<?> t = field.getType();
+            if (!t.isPrimitive()) {
+                field.set(obj, null);
+            } else if (t == Integer.TYPE) {
+                field.setInt(obj, 0);
+            } else if (t == Boolean.TYPE) {
+                field.setBoolean(obj, false);
+            } else if (t == Long.TYPE) {
+                field.setLong(obj, 0L);
+            }
+        } catch (Throwable unused) {
+        }
     }
 
     public static int requestCode(Object obj) {

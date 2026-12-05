@@ -74,10 +74,63 @@ public final class Chooser {
         }
     }
 
-    /** 候选缓存：多候选是常态（点任何一条链接都会走到），查一次 PM 就记住一小会儿 */
-    private static final java.util.Map<String, String[]> CAND = new java.util.HashMap<String, String[]>();
-    private static final java.util.Map<String, Long> CAND_TS = new java.util.HashMap<String, Long>();
+    /**
+     * 候选缓存：多候选是常态（点任何一条链接都会走到），查一次 PM 就记住一小会儿。
+     *
+     * 访问者是 ActivityStarter 的 Binder 线程池，多个跳转可以同时在跑，
+     * 所以这里必须是并发容器 —— 以前用 HashMap，并发 put 时既可能丢条目，
+     * 也可能在 clear() 与 put() 交错时把整张表搞成不完整状态。
+     *
+     * 空结果（查询失败或 0 个候选）用 {@link #NONE} 占位：ConcurrentHashMap 不收 null 值。
+     */
+    private static final java.util.concurrent.ConcurrentHashMap<String, Slot> CAND =
+            new java.util.concurrent.ConcurrentHashMap<String, Slot>();
+    private static final String[] NONE = new String[0];
     private static final long CAND_TTL_MS = 60000L;
+    private static final int CAND_MAX = 64;
+
+    private static final class Slot {
+        final String[] pkgs;
+        final long ts;
+
+        Slot(String[] strArr, long j) {
+            this.pkgs = strArr;
+            this.ts = j;
+        }
+    }
+
+    /**
+     * 缓存键：必须覆盖一切会改变 {@code queryIntentActivities} 结果的字段。
+     *
+     * 之前只用 scheme，于是 {@code https://a.com/x} 和 {@code https://b.com/y} 共用一条，
+     * 而候选集实际上取决于完整 URI：App Links 按 host 验证、部分应用只注册特定 path，
+     * 甚至同一 host 不同 path 在 intent-filter 里可以走不同应用。类型、包限制、显式组件、
+     * categories 同理，任何一个进了查询条件就必须进 key。
+     *
+     * 不进 key 的两项，理由写在后面：
+     * - launch flags：查询用的是 {@code queryIntentActivities(intent, 0)}，第二个参数是
+     *   PackageManager 的 MATCH_* 标志位，和 Intent 上的启动 flag 不是一回事；
+     * - userId：查询固定用 system_server 的 Context（用户 0），结果不随调用者用户变化，
+     *   而跨用户的请求在 StarterHook 里已经按「其他用户」提前放行，不会走到这里。
+     */
+    private static String cacheKey(Intent intent) {
+        StringBuilder sb = new StringBuilder(128);
+        sb.append(intent.getAction()).append('\u0001');
+        // 完整 URI：scheme/authority/path/query 全都影响解析，不能只取 scheme
+        sb.append(intent.getData() == null ? "" : intent.getData().toString()).append('\u0001');
+        sb.append(intent.getType() == null ? "" : intent.getType()).append('\u0001');
+        sb.append(intent.getPackage() == null ? "" : intent.getPackage()).append('\u0001');
+        ComponentName componentName = intent.getComponent();
+        sb.append(componentName == null ? "" : componentName.flattenToShortString()).append('\u0001');
+        // categories 是集合，Set 的遍历顺序不保证稳定，排序后再拼，避免同一条请求算出两个 key
+        java.util.Set<String> categories = intent.getCategories();
+        if (categories != null && !categories.isEmpty()) {
+            for (String str : new java.util.TreeSet<String>(categories)) {
+                sb.append(str).append('\u0002');
+            }
+        }
+        return sb.toString();
+    }
 
     /**
      * 能接这个 Intent 的应用包名（去重、去掉自己和选择器）。
@@ -94,18 +147,27 @@ public final class Chooser {
         }
         String key;
         try {
-            key = intent.getAction() + "|" + intent.getType() + "|"
-                    + (intent.getData() == null ? "" : intent.getData().getScheme()) + "|"
-                    + intent.getPackage();
+            key = cacheKey(intent);
         } catch (Throwable unused) {
             return null;
         }
         long now = System.currentTimeMillis();
-        Long ts = CAND_TS.get(key);
-        if (ts != null && now - ts.longValue() <= CAND_TTL_MS) {
-            return CAND.get(key);
+        Slot hit = CAND.get(key);
+        if (hit != null) {
+            if (now - hit.ts <= CAND_TTL_MS) {
+                return hit.pkgs == NONE ? null : hit.pkgs;
+            }
+            // 过期：只删自己读到的那一条，别把别人刚写进来的新值一起抹掉
+            CAND.remove(key, hit);
         }
-        String[] result = null;
+        String[] result = query(intent);
+        prune(now);
+        CAND.put(key, new Slot(result == null ? NONE : result, now));
+        return result;
+    }
+
+    /** 真正查一次 PM。查询失败返回 null，和「0 个候选」在缓存里共用一个占位。 */
+    private static String[] query(Intent intent) {
         try {
             if (PkgCache.isReady() || PkgCache.ensureInit()) {
                 PackageManager pm = PkgCache.context().getPackageManager();
@@ -122,18 +184,46 @@ public final class Chooser {
                         }
                         pkgs.add(p);
                     }
-                    result = pkgs.toArray(new String[0]);
+                    return pkgs.toArray(new String[0]);
                 }
             }
         } catch (Throwable unused) {
         }
-        if (CAND.size() > 64) {
-            CAND.clear();
-            CAND_TS.clear();
+        return null;
+    }
+
+    /**
+     * 容量控制：先清过期项；仍然超限就按时间戳淘汰较旧的一半。
+     *
+     * 保持原来的「上限 64」不变，但不再 {@code clear()} 整表 —— 并发下全清会让
+     * 正在跑的那几次查询同时穿透到 PackageManager。
+     */
+    private static void prune(long now) {
+        if (CAND.size() <= CAND_MAX) {
+            return;
         }
-        CAND.put(key, result);
-        CAND_TS.put(key, Long.valueOf(now));
-        return result;
+        java.util.Iterator<java.util.Map.Entry<String, Slot>> it = CAND.entrySet().iterator();
+        while (it.hasNext()) {
+            if (now - it.next().getValue().ts > CAND_TTL_MS) {
+                it.remove();
+            }
+        }
+        if (CAND.size() <= CAND_MAX) {
+            return;
+        }
+        java.util.List<java.util.Map.Entry<String, Slot>> all =
+                new java.util.ArrayList<java.util.Map.Entry<String, Slot>>(CAND.entrySet());
+        java.util.Collections.sort(all, new java.util.Comparator<java.util.Map.Entry<String, Slot>>() {
+            @Override // java.util.Comparator
+            public int compare(java.util.Map.Entry<String, Slot> a, java.util.Map.Entry<String, Slot> b) {
+                return Long.compare(a.getValue().ts, b.getValue().ts);
+            }
+        });
+        int drop = all.size() - CAND_MAX / 2;
+        for (int i = 0; i < drop; i++) {
+            java.util.Map.Entry<String, Slot> e = all.get(i);
+            CAND.remove(e.getKey(), e.getValue());
+        }
     }
 
     /** 确认框里对「目标不确定」这一跳的称呼：按 scheme 猜一个人话 */

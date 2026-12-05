@@ -1,7 +1,7 @@
 {
-  "versionCode": 10804,
-  "versionName": "1.8.4",
+  "versionCode": 10805,
+  "versionName": "1.8.5",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.4/nojump-1.8.4.apk",
-  "note": "修复带「清空任务栈」标记的跳转（如菜鸟跳淘宝）不弹确认框就放行的问题；记录改为按真实结果写，不再出现「记录了询问却没弹」；LSPosed 启用时自动勾选「系统框架」；关于页新增「导出日志」，反馈时一键打包诊断信息"
+  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.5/nojump-1.8.5.apk",
+  "note": "修掉请求快照与放行令牌的几处竞态：连点、切后台、多个候选应用时不再错配或重复放行；模块装配只要有一段没挂上就明确报错，不再假装正常"
 }

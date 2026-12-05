@@ -32,6 +32,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import com.lyl.nojump.core.K;
 import com.lyl.nojump.core.Rules;
+import com.lyl.nojump.core.TokenRegistry;
 import com.lyl.nojump.data.RulesRepo;
 import java.util.ArrayList;
 import java.util.List;
@@ -890,6 +891,8 @@ public class ConfirmActivity extends Activity {
         if (zAllow) {
             proceed();
         } else {
+            // 用户明确不跳：这条登记过的请求作废，别留到过期前还能被别的路径重放
+            discardToken();
             dismiss();
         }
     }
@@ -899,7 +902,21 @@ public class ConfirmActivity extends Activity {
         if (this.leaving) {
             return;
         }
+        discardToken();
         dismiss();
+    }
+
+    /**
+     * 作废这次登记（token → 原始请求）。
+     *
+     * 只在「确定不放行」的路径上调用。放行那一侧不能提前删 —— 真正取出并消费
+     * 它的是 system_server 里对 BridgeActivity 那次启动的拦截，时序上晚于这里。
+     */
+    private void discardToken() {
+        try {
+            TokenRegistry.discard(this.token);
+        } catch (Throwable unused) {
+        }
     }
 
     /** 来源包名可用（"uid:xxxx" 是拿不到包名时的兜底，写进名单永远不命中） */
@@ -977,6 +994,8 @@ public class ConfirmActivity extends Activity {
                 startActivity(intent2);
             } catch (Throwable th2) {
                 Log.e(K.TAG, "放行失败", th2);
+                // 两次都没发出去：这条请求永远不会被消费，直接作废，别留在表里
+                discardToken();
                 // 系统拒绝时把原因也带出来，不然只知道是个 SecurityException 没法查
                 String strMsg = th2.getMessage();
                 if (strMsg != null && strMsg.length() > 90) {

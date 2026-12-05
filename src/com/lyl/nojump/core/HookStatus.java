@@ -13,8 +13,13 @@ import android.provider.Settings;
  */
 public final class HookStatus {
 
-    /** 本复刻版的版本号，改代码时同步改这里 */
-    public static final String VER = "1.1.0";
+    /**
+     * 注入侧版本号，跟着 App 的 versionName 走（发版时一起改）。
+     *
+     * 以前这里停在 1.1.0 没动过，导出的日志里「App 1.8.4 / Hook 1.1.0」看着像装了两个版本，
+     * 排查时先要花时间解释这件事。它唯一的作用就是「系统侧装的是哪一版」，必须和 APK 一致。
+     */
+    public static final String VER = "1.8.5";
 
     public static final String KEY_TS = "appjump_hook_ts";
     public static final String KEY_VER = "appjump_hook_ver";

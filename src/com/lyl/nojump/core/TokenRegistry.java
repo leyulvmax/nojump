@@ -54,6 +54,13 @@ public final class TokenRegistry {
     private TokenRegistry() {
     }
 
+    /**
+     * 只读查询，**不会**消费条目。
+     *
+     * 重放流程一律用 {@link #consume}：这里取到之后再到别处 remove 是两个非原子步骤，
+     * 并发下同一个 token 会被两个线程同时拿走，于是同一次跳转被放行两遍。
+     * 保留这个方法只是为了诊断和排查，不要在启动链路上用。
+     */
     public static Entry get(String str) {
         if (str == null) {
             return null;
@@ -70,6 +77,39 @@ public final class TokenRegistry {
             }
             linkedHashMap.remove(str);
             return null;
+        }
+    }
+
+    /**
+     * 一次性消费：取到即删除，同一个 token 在并发下最多只有一个调用者拿得到。
+     *
+     * 「检查存在」和「删除」必须在同一把锁里完成，所以这里是 remove 之后再看时间戳，
+     * 而不是先 get 再 remove —— 后者两个线程可以都 get 成功。
+     * 不存在、已消费、已过期、格式错，一律返回 null，由调用方安全地放弃这次重放。
+     */
+    public static Entry consume(String str) {
+        if (str == null || str.length() == 0) {
+            return null;
+        }
+        LinkedHashMap<String, Entry> linkedHashMap = MAP;
+        synchronized (linkedHashMap) {
+            prune();
+            Entry entry = linkedHashMap.remove(str);
+            if (entry == null) {
+                return null;
+            }
+            return System.currentTimeMillis() - entry.ts <= TTL_MS ? entry : null;
+        }
+    }
+
+    /** 明确丢弃（用户点了「阻止本次」或取消）：别让这条留给 5 分钟后的任何一次重放 */
+    public static boolean discard(String str) {
+        if (str == null || str.length() == 0) {
+            return false;
+        }
+        LinkedHashMap<String, Entry> linkedHashMap = MAP;
+        synchronized (linkedHashMap) {
+            return linkedHashMap.remove(str) != null;
         }
     }
 

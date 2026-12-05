@@ -14,7 +14,8 @@
 
 | 版本 | 说明 | 下载 |
 |---|---|---|
-| **v1.8.4** | 最新版 · 修复清任务跳转漏拦 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [jsDelivr 直链](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.4/nojump-1.8.4.apk) |
+| **v1.8.5** | 最新版 · 竞态修复 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [jsDelivr 直链](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.5/nojump-1.8.5.apk) |
+| v1.8.4 | 修复清任务跳转漏拦 | [nojump-1.8.4.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.4/nojump-1.8.4.apk) |
 | v1.8.3 | 界面重做 | [nojump-1.8.3.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.3/nojump-1.8.3.apk) |
 | v1.8.2 | 修复装包跳转 | [nojump-1.8.2.apk](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.2.apk) |
 | v1.8.1 | 规则导入导出 | [nojump-1.8.1.apk](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.1.apk) |
@@ -91,6 +92,16 @@
 ---
 
 ## 更新说明
+
+### v1.8.5
+
+这一版没有新功能，全是把内部几处「平时看不出来、偶尔才咬人」的地方补结实。触发条件都很刁钻（连点、切后台、同时有多个候选应用），撞上了就是莫名其妙的重复弹框、或者点允许没反应。
+
+- **放行令牌一次性原子化**：原来「取出来」和「划掉」是两步，两个请求同时到（比如连着点两下链接、或页面上两个广告位同时跳）可能都拿到同一张票，结果放行两次或弹两个框。现在合成一步原子操作，抢不到的走正常询问流程。为此补了 14 项单测，含 200 轮 × 8 线程抢同一张票。
+- **请求快照加硬判据**：重放靠的是把原始 `Intent` 抄一份，但 `Intent` 里有些字段抄不出来、有些抄了就变味。现在按「是不是同一个对象引用」判定，抄不全的字段单独标记，重放失败就明确记「快照失败」而不是硬放过去。
+- **候选应用缓存键补全**：隐式跳转（`VIEW`/`SEND` 那种由系统挑应用的）原来只按 action 缓存候选列表，同 action 不同 URI 会互相污染，选错应用。现在把 URI、type、package、component、排序后的 categories 一起进键，60 秒过期。
+- **装配失败不再假装成功**：模块起效要靠 hook 三处（启动、结果回传、唤醒路径）。以前任一处没挂上也照样标记「已就绪」，出问题只能看日志猜。现在三处都拿到非空方法列表才算成功，首页状态和诊断日志里能直接看到是哪一段没起来。
+- **清任务与结果回传互斥**：带 `CLEAR_TASK` 的跳转清栈时会把结果回传通道一起拆掉，两者同时存在时现在主动断开回调，避免目标应用拿到一个已经死掉的 `resultTo`。
 
 ### v1.8.4
 
@@ -189,10 +200,10 @@ git push github v1.8.2
 
 ```json
 {
-  "versionCode": 10804,
-  "versionName": "1.8.4",
+  "versionCode": 10805,
+  "versionName": "1.8.5",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.4/nojump-1.8.4.apk",
+  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.5/nojump-1.8.5.apk",
   "note": "本次改了什么"
 }
 ```
@@ -209,7 +220,7 @@ https://gitee.com/leyulvmax/appjump/raw/master/update.json
 
 `versionCode` 比当前安装的大才会提示更新。`urlAlt` 是备用下载地址（可以直接给 APK 直链），弹窗里会多出一行「GitHub 打不开？走备用下载页」。
 
-备用直链用 jsDelivr 并**钉在 tag 上**（`@v1.8.4`）而不是 `@main`：jsDelivr 对分支有缓存，换版本后可能还发旧包；tag 是不可变的，指哪打哪。Gitee 那份停在 1.8.2，只当最后一道兜底 —— 它永远不会再报「有新版本」，不会造成误提示。
+备用直链用 jsDelivr 并**钉在 tag 上**（`@v1.8.5`）而不是 `@main`：jsDelivr 对分支有缓存，换版本后可能还发旧包；tag 是不可变的，指哪打哪。Gitee 那份停在 1.8.2，只当最后一道兜底 —— 它永远不会再报「有新版本」，不会造成误提示。
 
 ---
 

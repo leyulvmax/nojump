@@ -80,28 +80,33 @@ public final class StarterHook {
         return false;
     }
 
-    public static void install(ClassLoader classLoader) {
+    /**
+     * 装上拦截点。
+     *
+     * @return true 只有一种情况：ActivityStarter 找到了、Request 结构绑上了、
+     *         并且 hookAllMethods 真的挂上了至少一个方法。其它一切路径（类找不到、
+     *         字段改名、方法改名、hook 抛异常）都返回 false —— 调用方据此决定
+     *         能不能把这次启动记成「装配成功」。
+     */
+    public static boolean install(ClassLoader classLoader) {
         String str = "executeRequest";
         if (installed) {
-            return;
+            return true;
         }
         try {
             Class clsFindClass = XposedHelpers.findClass("com.android.server.wm.ActivityStarter", classLoader);
             Diag.log("找到 ActivityStarter");
             if (!Req.bind(clsFindClass)) {
                 Diag.log("放弃：ActivityStarter.Request 结构不匹配");
-                return;
+                return false;
             }
             if (hasMethod(clsFindClass, "execute")) {
                 str = "execute";
             } else if (!hasMethod(clsFindClass, "executeRequest")) {
-                str = null;
-            }
-            if (str == null) {
                 Diag.log("放弃：execute/executeRequest 都不存在");
-                return;
+                return false;
             }
-            XposedBridge.hookAllMethods(clsFindClass, str, new XC_MethodHook() { // from class: com.lyl.nojump.hook.StarterHook.1
+            java.util.Set<XC_MethodHook.Unhook> unhooks = XposedBridge.hookAllMethods(clsFindClass, str, new XC_MethodHook() { // from class: com.lyl.nojump.hook.StarterHook.1
                 protected void beforeHookedMethod(XC_MethodHook.MethodHookParam methodHookParam) {
                     REPLAYING.remove();
                     StarterHook.pushFrame();
@@ -136,22 +141,35 @@ public final class StarterHook {
                             Diag.log("放行失败: " + th.getClass().getName() + ": " + th.getMessage());
                         } else {
                             Object obj = methodHookParam.getResult();
-                            // START_SUCCESS = 0，其它值都是系统把这次启动挡了
-                            if (obj instanceof Integer && ((Integer) obj).intValue() != 0) {
-                                Diag.log("放行结果 START=" + obj);
-                                LogSink.info("放行未成功，系统返回 START=" + obj);
+                            if (obj instanceof Integer) {
+                                int code = ((Integer) obj).intValue();
+                                // ActivityManager 的返回码：0 SUCCESS、1 RETURN_INTENT_TO_CALLER、
+                                // 2 TASK_TO_FRONT、3 DELIVERED_TO_TOP 都表示「这次启动成立了」；
+                                // 4 起（CANCELED / NOT_VISIBLE / …）才是系统真把这次启动挡了。
+                                // 以前只认 0，把「目标已经在栈顶，把任务带到前台」(2) 也记成了失败。
+                                if (code >= 4) {
+                                    Diag.log("放行结果 START=" + code);
+                                    LogSink.info("放行未成功，系统返回 START=" + code);
+                                }
                             }
                         }
                     }
                 }
             });
+            // 一个都没挂上 = 这次启动链路上没有拦截点，不能报成功
+            if (unhooks == null || unhooks.isEmpty()) {
+                Diag.log("放弃：hookAllMethods 未挂上任何 " + str);
+                return false;
+            }
             installed = true;
-            Diag.log("hook 已安装：ActivityStarter#" + str);
+            Diag.log("hook 已安装：ActivityStarter#" + str + "（" + unhooks.size() + " 个）");
             muteIntentRedirect(clsFindClass);
             // 心跳：装好就告诉 App「系统侧活了」，不用插线看 logcat
             HookStatus.markAlive(0, true);
+            return true;
         } catch (Throwable th) {
             Diag.log("StarterHook.install 异常: " + th);
+            return false;
         }
     }
 
@@ -342,7 +360,21 @@ public final class StarterHook {
             return false;
         }
         if (isOwnAction(intent, K.ACTION_RESOLVE)) {
-            TokenRegistry.Entry entry = TokenRegistry.get(intent.getStringExtra(K.EXTRA_TOKEN));
+            // 重放入口只认自己。BridgeActivity 是本应用的组件，正常情况 binder uid 就是我们；
+            // token 本身是 16 位随机串，但一旦从日志或录屏里漏出去，别的应用不该能拿它
+            // 把一次跳转重放出来。查不到 uid 对应包名时（包缓存没就绪）不拒绝。
+            int uidResolve = Req.callingUidOrBinder(objRequest);
+            if (uidResolve > 0) {
+                String pkgResolve = PkgCache.packageOfUid(uidResolve);
+                if (pkgResolve != null && !K.OWN.equals(pkgResolve)) {
+                    Diag.once("resolve 来源非本应用：" + pkgResolve + " uid=" + uidResolve);
+                    return true;
+                }
+            }
+            // 一次性消费：取到即删除。以前是 get() 之后不删，同一个 token 在 5 分钟内
+            // 可以被重放多次；用户双击确认、系统重投、BridgeActivity 被再次启动，
+            // 都会让目标应用被启动好几遍。
+            TokenRegistry.Entry entry = TokenRegistry.consume(intent.getStringExtra(K.EXTRA_TOKEN));
             if (entry != null) {
                 REPLAYING.set(Boolean.TRUE);
                 // 用户已经对这一对应用投过票：接下来同一条链上的每一跳（QQ 自己再拉授权页、
@@ -402,7 +434,12 @@ public final class StarterHook {
                 LogSink.info("放行 " + entry.callerPkg + " -> " + entry.targetPkg + " (仅恢复 Intent 兜底)");
                 return false;
             }
-            LogSink.info("放行失败：token 已失效 " + intent.getStringExtra(K.EXTRA_TOKEN));
+            // 不存在 / 已消费 / 已过期，都是「这次重放不成立」。token 不打原文，只留前四位便于对日志。
+            String strTokenBad = intent.getStringExtra(K.EXTRA_TOKEN);
+            LogSink.info("放行失败：token 已失效或已用过（"
+                    + (strTokenBad == null ? "null"
+                    : strTokenBad.substring(0, Math.min(4, strTokenBad.length())) + "…")
+                    + "）");
             return false;
         }
         // 选择器中转：应用发的隐式 Intent 有两个以上候选时，系统启动的是

@@ -48,16 +48,20 @@ public final class ResultHook {
         return null;
     }
 
-    public static void install(ClassLoader classLoader) {
+    /**
+     * @return true = sendResult 真的挂上了。这是纯观测点（只写诊断，不改行为），
+     *         装不上不影响拦截，调用方只把它记成「部分可用」。
+     */
+    public static boolean install(ClassLoader classLoader) {
         if (installed) {
-            return;
+            return true;
         }
         installed = true;
         try {
             Class<?> clsFindClass = XposedHelpers.findClass("com.android.server.wm.ActivityRecord", classLoader);
             fPkg = field(clsFindClass, "packageName");
             fResultTo = field(clsFindClass, "resultTo");
-            XposedBridge.hookAllMethods(clsFindClass, "sendResult", new XC_MethodHook() {
+            java.util.Set<XC_MethodHook.Unhook> unhooks = XposedBridge.hookAllMethods(clsFindClass, "sendResult", new XC_MethodHook() {
                 @Override // de.robv.android.xposed.XC_MethodHook
                 protected void beforeHookedMethod(XC_MethodHook.MethodHookParam methodHookParam) {
                     try {
@@ -73,9 +77,15 @@ public final class ResultHook {
                     }
                 }
             });
+            if (unhooks == null || unhooks.isEmpty()) {
+                Diag.log("未挂上 ActivityRecord#sendResult");
+                return false;
+            }
             Diag.log("hook 已安装：ActivityRecord#sendResult");
+            return true;
         } catch (Throwable th) {
             Diag.log("无 sendResult：" + th.getClass().getSimpleName());
+            return false;
         }
     }
 

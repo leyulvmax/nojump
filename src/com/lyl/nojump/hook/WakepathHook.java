@@ -33,9 +33,14 @@ public final class WakepathHook {
     private WakepathHook() {
     }
 
-    public static void install(ClassLoader classLoader) {
+    /**
+     * @return true = 至少接管了一个判定方法。找不到 WakePathChecker（AOSP、别家 ROM）
+     *         或方法签名全变了，都返回 false —— 这两种情况都不影响拦截本身，
+     *         只是「系统自带的那层确认」继续存在，调用方记成部分可用即可。
+     */
+    public static boolean install(ClassLoader classLoader) {
         if (installed) {
-            return;
+            return true;
         }
         try {
             Class<?> cls;
@@ -46,7 +51,7 @@ public final class WakepathHook {
             }
             if (cls == null) {
                 Diag.log("WakePathChecker 不存在（非澎湃系统？），跳过链式启动弹窗移除");
-                return;
+                return false;
             }
             int iHooked = 0;
             for (Method method : cls.getDeclaredMethods()) {
@@ -76,10 +81,16 @@ public final class WakepathHook {
                     LogSink.error("WakepathHook 挂 " + method.getName(), th);
                 }
             }
+            if (iHooked == 0) {
+                Diag.log("WakePathChecker 存在但判定方法都对不上，跳过");
+                return false;
+            }
             installed = true;
             Diag.log("WakePathChecker 已接管 " + iHooked + " 个判定方法");
+            return true;
         } catch (Throwable th) {
             LogSink.error("WakepathHook.install", th);
+            return false;
         }
     }
 
