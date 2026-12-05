@@ -188,6 +188,15 @@ public class Rules {
     private static final String WX_APPBRAND_PREFIX = "com.tencent.mm.plugin.appbrand.";
 
     /**
+     * 「小程序」这一类页面在规则里的统一键。
+     *
+     * 外部唤起小程序时微信会连起几跳（主界面 → 中转页 → 代理页 → 容器页），对用户都是
+     * 同一件事。规则一律按这个键存与查，一次保存覆盖整条链路；否则用户在弹框里选
+     * 「仅相同目标页面」，只能拦住当时那一个落点，微信换条路就又问一遍。
+     */
+    public static final String WX_APPBRAND_ANY = WX_APPBRAND_PREFIX + "*";
+
+    /**
      * 「打开小程序」的中转页。
      *
      * 外部应用发 {@code weixin://dl/business/...} 进来，微信第一跳并不一定落在 appbrand
@@ -242,10 +251,10 @@ public class Rules {
             return null;
         }
         if (str.startsWith(WX_APPBRAND_PREFIX)) {
-            return WX_APPBRAND_PREFIX + "*";
+            return WX_APPBRAND_ANY;
         }
         if (isWechatMiniEntry(str)) {
-            return WX_APPBRAND_PREFIX + "*";
+            return WX_APPBRAND_ANY;
         }
         return str;
     }
@@ -300,7 +309,7 @@ public class Rules {
         if ("*".equals(str)) {
             return "整个应用";
         }
-        if ((WX_APPBRAND_PREFIX + "*").equals(str) || isWechatMiniEntry(str)) {
+        if (WX_APPBRAND_ANY.equals(str) || isWechatMiniEntry(str)) {
             return "微信（小程序）";
         }
         int iLastIndexOf = str.lastIndexOf('.');

@@ -1,7 +1,7 @@
 {
-  "versionCode": 10809,
-  "versionName": "1.8.9",
+  "versionCode": 10810,
+  "versionName": "1.8.10",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.9/nojump-1.8.9.apk",
-  "note": "小程序的「仅相同目标页面」现在覆盖所有唤起入口，中转页也一起折进小程序这一类，不会再有某条通道漏掉。点一条规则会弹出居中卡片，能看到动作、来源与目标包名、页面全类名，删除键也在卡片里，不用再找右边那两个小字。"
+  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.10/nojump-1.8.10.apk",
+  "note": "一次唤起只问一次了：拦下后微信重放的那一跳直接按上一次的结论处理，不用再拒第二次。保存规则也不会把你顶到「跳转拦截」页，存完就退回原来那个应用。小程序页面级规则第一次存下就覆盖冷启动、微信在后台、分身重发三条路。"
 }

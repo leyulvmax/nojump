@@ -14,7 +14,8 @@
 
 | 版本 | 说明 | 下载 |
 |---|---|---|
-| **v1.8.9** | 最新版 · 小程序规则所有入口都生效、点规则看详情 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [jsDelivr 直链](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.9/nojump-1.8.9.apk) |
+| **v1.8.10** | 最新版 · 拦一次就记住，不再要求连拒两次 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [jsDelivr 直链](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.10/nojump-1.8.10.apk) |
+| v1.8.9 | 小程序规则所有入口都生效、点规则看详情 | [nojump-1.8.9.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.9/nojump-1.8.9.apk) |
 | v1.8.8 | 小程序不再闪白、不必拒绝两次 | [nojump-1.8.8.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.8/nojump-1.8.8.apk) |
 | v1.8.7 | 商店跳转可拦 | [nojump-1.8.7.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.7/nojump-1.8.7.apk) |
 | v1.8.6 | 小程序唤起拦截 | [nojump-1.8.6.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.6/nojump-1.8.6.apk) |
@@ -96,6 +97,17 @@
 ---
 
 ## 更新说明
+
+### v1.8.10
+
+这一版只在收拾上一条留的尾巴：规则是对的，但一次点击要好几次往返才安静下来。
+
+- **一次点击只问一次**：点一次外部唤起，微信内部会连发两条请求 —— 外层是「来源应用 → 微信」，内层是「微信 → 微信」。两条都过判定，于是弹两次框，得拒两次才彻底止住。现在按「同一次唤起」归并：四秒内来自同一目标的重复询问只在第一下弹框，后面直接按第一次的结论处理，不再叠第二张卡片。
+- **拦下之后不再走第二遍**：拒绝并保存后，微信会把同一跳重放一次；以前这一下又会被判一次、再弹一次。现在拦下即记下这次唤起，重放直接拦，点一下、拒一次就停。
+- **允许之后不会二次弹框**：选「允许」时放开这一跳，微信重放的那次直接放行（八秒窗口）；系统本身的分身 / 双开选择器再发一次也不问 —— 你已经同意了，不该再被确认一遍。
+- **保存完不再跳到「跳转拦截」页**：以前从确认框里存规则，那个页面会带着自己跳出来，把你从原来的应用上顶走。现在它以独立任务启动、不抢占前台，存完就退回你点广告的那个应用，接着点就行。
+- **页面级规则一次就够**：两个中转页与容器页统一归到小程序那一类，第一次点「仅相同目标页面」存下的规则，冷启动、微信已在后台、分身重发三条路都命中，不必再拒第二次。老规则升级时自动合并。
+- 补了 29 项小程序规则判定与 11 项支付宝支付放行的单测，覆盖上面这些时序。
 
 ### v1.8.9
 
@@ -248,10 +260,10 @@ git push github v1.8.2
 
 ```json
 {
-  "versionCode": 10809,
-  "versionName": "1.8.9",
+  "versionCode": 10810,
+  "versionName": "1.8.10",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.9/nojump-1.8.9.apk",
+  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.10/nojump-1.8.10.apk",
   "note": "本次改了什么"
 }
 ```
@@ -268,7 +280,7 @@ https://gitee.com/leyulvmax/appjump/raw/master/update.json
 
 `versionCode` 比当前安装的大才会提示更新。`urlAlt` 是备用下载地址（可以直接给 APK 直链），弹窗里会多出一行「GitHub 打不开？走备用下载页」。
 
-备用直链用 jsDelivr 并**钉在 tag 上**（`@v1.8.9`）而不是 `@main`：jsDelivr 对分支有缓存，换版本后可能还发旧包；tag 是不可变的，指哪打哪。Gitee 那份停在 1.8.2，只当最后一道兜底 —— 它永远不会再报「有新版本」，不会造成误提示。
+备用直链用 jsDelivr 并**钉在 tag 上**（`@v1.8.10`）而不是 `@main`：jsDelivr 对分支有缓存，换版本后可能还发旧包；tag 是不可变的，指哪打哪。Gitee 那份停在 1.8.2，只当最后一道兜底 —— 它永远不会再报「有新版本」，不会造成误提示。
 
 ---
 

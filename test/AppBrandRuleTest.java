@@ -49,6 +49,10 @@ public final class AppBrandRuleTest {
         check(Rules.isMiniProgramAct(bizEntry) && Rules.isMiniProgramAct(launch), "isMiniProgramAct true");
         check(!Rules.isMiniProgramAct("com.tencent.mm.ui.LauncherUI"), "isMiniProgramAct false");
 
+        // 统一键本身要幂等：Engine 拿它当规则键后，弹框再折一次不能变成 "**"
+        eqStr(Rules.WX_APPBRAND_ANY, canonical, "WX_APPBRAND_ANY value");
+        eqStr(Rules.canonicalAct(Rules.WX_APPBRAND_ANY), canonical, "canonical is idempotent");
+
         // 存成归一形式的规则：微信换哪条通道都命中
         Rules rules = new Rules();
         rules.rules.add(new Rules.Rule("cn.wenyu.bodian", "com.tencent.mm", "*", canonical, false));

@@ -14,8 +14,29 @@ public final class AppBrandWatch {
     /** 10 秒。实测「外部跳微信」到「微信起代理页」间隔 268ms，留足两个数量级余量 */
     private static final long WINDOW_MS = 10000L;
 
+    /**
+     * 「刚问过」的判定窗口。
+     *
+     * 外部唤起小程序时会同时冒出两条请求：外层的「酷狗 → 微信」和微信自己的
+     * 「微信 → 代理页」。两条都弹框，用户就得拒绝两次。外层那条先到（日志里相差
+     * 50~80ms），所以内层到了一看窗口里有刚弹过的框，就直接按「还在等用户决定」
+     * 处理，不再弹第二个。
+     */
+    private static final long ASK_WINDOW_MS = 4000L;
+
+    /**
+     * 「刚允许」的判定窗口。
+     *
+     * 用户点允许之后我们重放外层请求，微信随即发起自己的内部跳 —— 这一次属于同一个
+     * 决定的后续动作，不该再问一遍。8 秒足够覆盖冷启动微信 + 起容器的时间。
+     */
+    private static final long ALLOW_WINDOW_MS = 8000L;
+
     private static volatile long ts;
     private static volatile String pkg;
+    private static volatile long askTs;
+    private static volatile long allowTs;
+    private static volatile String allowPkg;
 
     private AppBrandWatch() {
     }
@@ -26,21 +47,55 @@ public final class AppBrandWatch {
             return;
         }
         pkg = caller;
-        ts = System.nanoTime() / 1000000L;
+        ts = now();
     }
 
     /** 窗口内的发起方；没有或过期返回 null */
     public static String recent() {
-        long now = System.nanoTime() / 1000000L;
         long at = ts;
-        if (at <= 0 || now - at > WINDOW_MS) {
+        if (at <= 0 || now() - at > WINDOW_MS) {
             return null;
         }
         return pkg;
     }
 
+    /** 刚给用户弹过小程序确认框（还没做决定） */
+    public static void noteAsk() {
+        askTs = now();
+    }
+
+    /** 时间窗口内是否弹过 -- ms 传 0 表示用默认窗口 */
+    public static boolean askedRecently(long ms) {
+        long at = askTs;
+        long win = ms > 0 ? ms : ASK_WINDOW_MS;
+        return at > 0 && now() - at <= win;
+    }
+
+    /** 用户刚点了「允许」：重放之前打点，让后续同一链路的内部跳直接放行 */
+    public static void noteAllow(String caller) {
+        allowTs = now();
+        allowPkg = caller;
+    }
+
+    public static boolean allowedRecently() {
+        long at = allowTs;
+        return at > 0 && now() - at <= ALLOW_WINDOW_MS;
+    }
+
+    /** 刚被允许的那个发起方。分身 / 系统选择器会把同一次启动重发一遍，caller 仍是它 */
+    public static String allowedCaller() {
+        return allowPkg;
+    }
+
     public static void clear() {
         ts = 0L;
         pkg = null;
+        askTs = 0L;
+        allowTs = 0L;
+        allowPkg = null;
+    }
+
+    private static long now() {
+        return System.nanoTime() / 1000000L;
     }
 }

@@ -172,6 +172,15 @@ public final class Engine {
         if (isAppBrandIntent(intent, packageName, rules.wxPkg)) {
             String strProxyAct = activityOfResolved(intent);
             String strHost = hostOf(intent);
+            // 走到这里已经确认是小程序链路（带 weixin://dl/business，或直接落在代理页）。
+            // 微信这次落在外层主界面、中转页、代理页还是容器页，对用户都是同一件事：
+            // 打开小程序。所以规则一律按「小程序」这一类去存和查 ——
+            // 否则用户按「仅相同目标页面」存下的规则只认当时那一个落点，微信换条路又问一遍，
+            // 表现就是「得拒绝两次」。
+            String strKeyAct = Rules.WX_APPBRAND_ANY;
+            if (Diag.first("appbrand-act:" + strProxyAct)) {
+                Diag.log("小程序链路页面=" + strProxyAct + " caller=" + str);
+            }
             // 「记住选择」写出来的规则，src 是真实发起方（虎牙、波点……），而这一跳的 caller
             // 是微信自己。照 caller 查规则永远查不到，用户点了「以后都拒绝」还是会被一次次地问。
             // 所以用 AppBrandWatch 记下的发起方去查；页面级规则优先于包级规则。
@@ -189,23 +198,46 @@ public final class Engine {
                 if (strSrc == null || strSrc.length() == 0) {
                     continue;
                 }
-                String strSrcRule = rules.findActRule(strSrc, packageName, strProxyAct, strHost);
+                String strSrcRule = rules.findActRule(strSrc, packageName, strKeyAct, strHost);
+                if (strSrcRule == null) {
+                    // 兼容 1.8.9 及以前按具体页面存的老规则（LauncherUI / 某个 ProxyUI）
+                    strSrcRule = rules.findActRule(strSrc, packageName, strProxyAct, strHost);
+                }
                 if (strSrcRule == null) {
                     strSrcRule = rules.findRule(strSrc, packageName, strHost);
                 }
                 if ("rule:block".equals(strSrcRule)) {
-                    return Decision.block("appbrand-rule-block", packageName, strHost, strProxyAct);
+                    return Decision.block("appbrand-rule-block", packageName, strHost, strKeyAct);
                 }
                 if ("rule:allow".equals(strSrcRule)) {
-                    return Decision.allow("appbrand-rule-allow", packageName, strHost, strProxyAct);
+                    return Decision.allow("appbrand-rule-allow", packageName, strHost, strKeyAct);
                 }
             }
             if (rules.logOnly) {
-                return Decision.allow("logonly:appbrand", packageName, null, strProxyAct);
+                return Decision.allow("logonly:appbrand", packageName, null, strKeyAct);
             }
-            return rules.askAppBrand
-                    ? Decision.ask("appbrand-external", packageName, null, strProxyAct)
-                    : Decision.allow("appbrand-allowed", packageName, null, strProxyAct);
+            // 用户刚点了「允许」：我们重放外层请求之后，微信会接着发起自己的内部跳。
+            // 这一次属于同一个决定的后续动作，不该再问一遍。
+            // 分身 / 系统的「用哪个应用打开」还会把同一次启动再发一遍，caller 仍是原来那个
+            // 应用，也一并放行 —— 否则用户点完允许又冒出第二个框。
+            if (AppBrandWatch.allowedRecently()
+                    && (packageName.equals(str) || str.equals(AppBrandWatch.allowedCaller()))) {
+                return Decision.allow("appbrand-allowed-recent", packageName, strHost, strKeyAct);
+            }
+            // 外层那条刚弹过框、用户还没做决定，内层又来一条。再弹一个框就是「得拒绝两次」。
+            // 内层这条先按「等决定」挡住；用户点允许时重放会重新走一遍，联同上一条一起放行。
+            //
+            // 只在「有外部发起方」时这么做：那说明确实是外部 App 点的广告。用户自己在微信里
+            // 点小程序时 AppBrandWatch 是空的，不该被这条挡住。
+            if (packageName.equals(str) && AppBrandWatch.recent() != null
+                    && AppBrandWatch.askedRecently(0L)) {
+                return Decision.block("appbrand-dedup", packageName, strHost, strKeyAct);
+            }
+            if (rules.askAppBrand) {
+                AppBrandWatch.noteAsk();
+                return Decision.ask("appbrand-external", packageName, null, strKeyAct);
+            }
+            return Decision.allow("appbrand-allowed", packageName, null, strKeyAct);
         }
         if (packageName.equals(str)) {
             // 外部 App 刚把「打开小程序」的指令塞给微信，那一跳已经弹框了。此刻微信会用

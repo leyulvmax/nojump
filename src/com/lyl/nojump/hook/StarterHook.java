@@ -581,7 +581,13 @@ public final class StarterHook {
                 // 授权完再反向回游戏）都不再询问，也就不会被我们改写，结果链路完好。
                 Flow.mark(entry.callerPkg, entry.targetPkg);
                 // 用户已经投过票了，这次外部指令的后续不必再挡：微信可以正常起了。
+                boolean zTargetWx = entry.targetPkg != null && entry.targetPkg.equals("com.tencent.mm");
                 AppBrandWatch.clear();
+                // 重放之后微信会接着发起自己的内部跳 —— 那是同一个决定的后续动作。
+                // 记一个短时窗口，Engine 见到它就直接放行，不再问第二遍。
+                if (zTargetWx) {
+                    AppBrandWatch.noteAllow(entry.callerPkg);
+                }
                 // 关键：把「我们自己发出的 bridge 启动」整份换回当初那个原始请求。
                 // 只改 Intent + callingUid 是不够的 —— caller、resultTo、launchFlags、
                 // activityOptions、后台启动凭据全都还是我们这个 Bridge 的，

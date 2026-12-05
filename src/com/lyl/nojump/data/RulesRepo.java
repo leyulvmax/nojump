@@ -119,7 +119,12 @@ public final class RulesRepo {
         intent.setPackage(K.OWN);
         intent.setClassName(K.OWN, K.BRIDGE);
         intent.putExtra(K.EXTRA_OP, str);
+        // NEW_TASK | NO_ANIMATION：不要转场动画
         intent.addFlags(268500992);
+        // MULTIPLE_TASK：Bridge 用默认 taskAffinity，只带 NEW_TASK 会被塞进「跳转拦截」
+        // 自己的任务栈，等于把主界面一起带到前台 —— 用户刚在确认框点了保存，就跳到功能页。
+        // 强制开一个独立任务，Bridge 是 noHistory 且不可见，用完即散。
+        intent.addFlags(524288);
         return intent;
     }
 
