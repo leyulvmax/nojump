@@ -24,7 +24,7 @@ HERE="$(wpath "$(cd "$(dirname "$0")" && pwd)")"
 export MSYS_NO_PATHCONV=1
 # 发版只改这两个
 VER_OLD="1.0.2"
-VER_NEW="1.8.3"
+VER_NEW="1.8.4"
 SDK="$(wpath "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}")"
 BT="${BUILD_TOOLS:-$SDK/build-tools/36.0.0}"
 AJAR="$SDK/platforms/android-36/android.jar"
@@ -67,7 +67,7 @@ import os, sys, zipfile
 here = os.environ["HERE"]
 orig_path = os.environ["ORIG"]
 sys.path.insert(0, here)
-from patch_manifest import patch, set_label, add_permission, version_code, set_version_code
+from patch_manifest import patch, set_label, add_permission, add_meta_data, version_code, set_version_code
 from patch_icon import patch_icon
 
 PKG_OLD, PKG_NEW = "com.lzy.appjump", "com.lyl.nojump"
@@ -91,8 +91,11 @@ with zipfile.ZipFile(orig_path) as zi, zipfile.ZipFile(out, "w", zipfile.ZIP_DEF
             data, _ = set_version_code(data, vcode)
             # 检查更新要联网；这是本模块唯一的网络权限，且只在用户主动点的时候用
             data, pc = add_permission(data, "android.permission.INTERNET")
-            print("  manifest: %d strings -> %s / %s, label=%s (%d 处), versionCode=%d, INTERNET+%d"
-                  % (cnt, PKG_NEW, VER_NEW, APP_LABEL, lcnt, vcode, pc))
+            # 推荐作用域：LSPosed 启用模块时自动勾选「系统框架」，用户不必自己去列表里找。
+            # 值必须写 android —— LSPosed 对 legacy 模块会把 android/system 互换。
+            data, mc = add_meta_data(data, "xposedscope", "android")
+            print("  manifest: %d strings -> %s / %s, label=%s (%d 处), versionCode=%d, INTERNET+%d, xposedscope+%d"
+                  % (cnt, PKG_NEW, VER_NEW, APP_LABEL, lcnt, vcode, pc, mc))
         elif n == "res/r2.xml":
             # 启动图标（108x108 矢量图）：圆角底 + 盾牌描边 + 贯穿斜带。
             # 颜色引用系统莫奈取色 @android:color/system_accent1_*：

@@ -270,6 +270,16 @@ public final class Req {
         setNull(fActivityInfo, obj);
         setNull(fResolveInfo, obj);
         setLaunchFlags(obj, 0x18010000);
+        // 确认框自己这一跳绝对不能带「清任务 / 并排启动」：这两条标志属于原始请求，
+        // 由用户点允许后的重放带回目标应用。这里再显式清一遍，避免确认框把
+        // 自己的任务或者调用方的任务清掉。
+        Intent it = intent(obj);
+        if (it != null) {
+            try {
+                it.setFlags(it.getFlags() & ~32768 & ~4096);
+            } catch (Throwable unused) {
+            }
+        }
     }
 
     private static void setLaunchFlags(Object obj, int i) {
@@ -315,13 +325,36 @@ public final class Req {
         return null;
     }
 
+    /**
+     * 这次启动是不是「改道后一定收不回来」的形态。
+     *
+     * 只剩 FLAG_ACTIVITY_LAUNCH_ADJACENT（分屏相邻启动）：它要求新页面和调用方并排显示，
+     * 而我们改道去的是确认框，并排语义必然丢失；而且它基本只出现在系统 UI 的分屏/画中画里，
+     * 用户在那边点的就是一次明确选择。这类继续放行。
+     *
+     * FLAG_ACTIVITY_CLEAR_TASK 原本也在这里，是过度保守：它清的是「目标应用的任务栈」，
+     * 确认框跑在自己的任务里（launchFlags 已被 shapeConfirm 换掉），用户点允许后
+     * 原样重放，CLEAR_TASK 依旧作用在目标应用上，语义完整。菜鸟跳淘宝首页、
+     * 支付宝跳淘宝详情这类主流电商链路全是 CLEAR_TASK，排除掉等于整条链路拦不住。
+     */
     public static boolean hasFragileContext(Object obj, Intent intent) {
         if (intent == null) {
             return false;
         }
         try {
-            int flags = intent.getFlags();
-            return ((32768 & flags) == 0 && (flags & 4096) == 0) ? false : true;
+            return (intent.getFlags() & 4096) != 0;
+        } catch (Throwable unused) {
+            return false;
+        }
+    }
+
+    /** 这次启动会清掉目标应用的任务栈（FLAG_ACTIVITY_CLEAR_TASK） */
+    public static boolean clearsTask(Intent intent) {
+        if (intent == null) {
+            return false;
+        }
+        try {
+            return (intent.getFlags() & 32768) != 0;
         } catch (Throwable unused) {
             return false;
         }

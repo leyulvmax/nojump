@@ -14,7 +14,8 @@
 
 | 版本 | 说明 | 下载 |
 |---|---|---|
-| **v1.8.3** | 最新版 · 界面重做 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [jsDelivr 直链](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.3/nojump-1.8.3.apk) |
+| **v1.8.4** | 最新版 · 修复清任务跳转漏拦 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [jsDelivr 直链](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.4/nojump-1.8.4.apk) |
+| v1.8.3 | 界面重做 | [nojump-1.8.3.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.3/nojump-1.8.3.apk) |
 | v1.8.2 | 修复装包跳转 | [nojump-1.8.2.apk](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.2.apk) |
 | v1.8.1 | 规则导入导出 | [nojump-1.8.1.apk](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.1.apk) |
 | v1.8.0 | 首版 | [nojump-1.8.0.apk](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.0.apk) |
@@ -91,6 +92,15 @@
 
 ## 更新说明
 
+### v1.8.4
+
+修一个「记录里写着询问过，实际根本没弹框就跳走了」的问题，另外补上三个实用项：
+
+- **修复清任务跳转漏拦**：带 `FLAG_ACTIVITY_CLEAR_TASK` 的启动（菜鸟跳淘宝、支付宝唤起、多数电商落地页都是这么写的）此前被当成「改道会丢语义」直接放行，一次都不问。现在按正常流程询问：确认框跑在自己的任务里，点允许后原样重放，目标应用的任务栈照旧清空。
+- **记录按真实结果写**：原来在决策那一刻就先记一条「询问」，后面遇到静默放行的分支也不改，于是记录和实际行为对不上。现在只有确认框真的发出去才记「询问」，其余出口分别记成放行并注明原因（分身用户 / 分屏相邻启动 / 快照失败 / 改道失败）。
+- **推荐作用域**：manifest 声明了 `xposedscope`，LSPosed 里启用模块时会自动勾选「系统框架」，新装或换机不必自己去一长串列表里翻。
+- **导出日志**：关于页 → 反馈 → 导出日志，一键打包版本信息、机型、模块状态、诊断日志尾 600 行、最近 300 条跳转记录和全部规则，存到 `下载/nojump/` 并拉起分享面板。别人反馈时让他导出这个文件就行，比截图有效得多。
+
 ### v1.8.3
 
 界面整体重做，功能逻辑没动，装上去就是另一个观感：
@@ -139,7 +149,7 @@
 build.sh          javac → d8 → 重组 apk（改包名/版本号/图标/权限）→ zipalign → apksigner
 patch_manifest.py 直接改二进制 AXML：字符串池替换、加 uses-permission、改 versionCode
 patch_icon.py     改 res/r2.xml 的矢量路径与配色
-src/              36 个 Java 文件，约 10500 行
+src/              37 个 Java 文件，约 10900 行
 libs/xp.jar       Xposed API 桩，仅编译期使用（Apache-2.0，来自 LSPosed）
 ```
 
@@ -179,10 +189,10 @@ git push github v1.8.2
 
 ```json
 {
-  "versionCode": 10803,
-  "versionName": "1.8.3",
+  "versionCode": 10804,
+  "versionName": "1.8.4",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.3/nojump-1.8.3.apk",
+  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.4/nojump-1.8.4.apk",
   "note": "本次改了什么"
 }
 ```
@@ -199,7 +209,7 @@ https://gitee.com/leyulvmax/appjump/raw/master/update.json
 
 `versionCode` 比当前安装的大才会提示更新。`urlAlt` 是备用下载地址（可以直接给 APK 直链），弹窗里会多出一行「GitHub 打不开？走备用下载页」。
 
-备用直链用 jsDelivr 并**钉在 tag 上**（`@v1.8.3`）而不是 `@main`：jsDelivr 对分支有缓存，换版本后可能还发旧包；tag 是不可变的，指哪打哪。Gitee 那份停在 1.8.2，只当最后一道兜底 —— 它永远不会再报「有新版本」，不会造成误提示。
+备用直链用 jsDelivr 并**钉在 tag 上**（`@v1.8.4`）而不是 `@main`：jsDelivr 对分支有缓存，换版本后可能还发旧包；tag 是不可变的，指哪打哪。Gitee 那份停在 1.8.2，只当最后一道兜底 —— 它永远不会再报「有新版本」，不会造成误提示。
 
 ---
 

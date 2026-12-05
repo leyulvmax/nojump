@@ -33,6 +33,7 @@ import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import com.lyl.nojump.core.DiagExport;
 import com.lyl.nojump.core.HookStatus;
 import com.lyl.nojump.core.Rules;
 import com.lyl.nojump.core.UpdateChecker;
@@ -300,6 +301,72 @@ public class MainActivity extends Activity {
             }
         });
         return linearLayoutRow;
+    }
+
+    /** 关于页的「导出日志」行：别人反馈问题时，一次把诊断材料凑齐 */
+    private LinearLayout exportRow() {
+        LinearLayout linearLayoutRow = UiKit.row(this);
+        linearLayoutRow.setMinimumHeight(UiKit.dp(this, 68.0f));
+        linearLayoutRow.setPadding(UiKit.dp(this, 18.0f), UiKit.dp(this, 12.0f), UiKit.dp(this, 16.0f), UiKit.dp(this, 12.0f));
+        linearLayoutRow.setBackground(UiKit.ripple(UiKit.tonal(this, 0.0f, 0), UiKit.alpha(UiKit.INK, 0.06f)));
+        linearLayoutRow.addView(UiKit.badge(this, Glyph.EXPORT, UiKit.ACCENT_INK, UiKit.mix(UiKit.CARD, UiKit.ACCENT, 0.14f)));
+        linearLayoutRow.addView(UiKit.gap(this, 14.0f));
+        LinearLayout linearLayoutColumn = UiKit.column(this);
+        linearLayoutColumn.addView(UiKit.text(this, "导出日志", 15.0f, UiKit.INK, true));
+        LinearLayout.LayoutParams layoutParamsSub = new LinearLayout.LayoutParams(-2, -2);
+        layoutParamsSub.topMargin = UiKit.dp(this, 3.0f);
+        linearLayoutColumn.addView(UiKit.text(this, "版本、设备、最近诊断与记录，合成一个文本", 11.5f, UiKit.INK3, false), layoutParamsSub);
+        linearLayoutRow.addView(linearLayoutColumn, new LinearLayout.LayoutParams(0, -2, 1.0f));
+        linearLayoutRow.addView(UiKit.chevron(this));
+        linearLayoutRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                exportDiag();
+            }
+        });
+        return linearLayoutRow;
+    }
+
+    /**
+     * 收集诊断 → 写进下载目录 → 拉起分享。
+     *
+     * root 读 diag 要 fork 一次 su，几百毫秒起步，必须放后台线程；Toast 只能在主线程发，
+     * 所以「正在收集」先在点击时给掉。
+     */
+    private void exportDiag() {
+        toast("正在收集日志…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String strText = DiagExport.build(MainActivity.this);
+                final String strName = DiagExport.fileName();
+                final Uri uri = DiagExport.save(MainActivity.this, strText, strName);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (uri == null) {
+                            toast("写入下载目录失败，请检查存储空间");
+                            return;
+                        }
+                        toast("已保存到 下载/nojump/" + strName);
+                        shareDiag(uri, strName);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void shareDiag(Uri uri, String str) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType("text/plain");
+            intent.putExtra(Intent.EXTRA_STREAM, uri);
+            intent.putExtra(Intent.EXTRA_SUBJECT, str);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(intent, "发送日志"));
+        } catch (Throwable unused) {
+            toast("已保存，可在文件管理的「下载/nojump」里找到");
+        }
     }
 
     private boolean openUrl(String str) {
@@ -989,8 +1056,13 @@ public class MainActivity extends Activity {
         linearLayout.addView(UiKit.section(this, "作用范围"));
         LinearLayout linearLayoutCard2 = cardBox();
         linearLayoutCard2.setPadding(UiKit.dp(this, 18.0f), UiKit.dp(this, 16.0f), UiKit.dp(this, 18.0f), UiKit.dp(this, 16.0f));
-        linearLayoutCard2.addView(UiKit.text(this, "在 LSPosed 里启用本模块，作用域勾选「系统框架」，然后重启手机。装好之后不需要再进这里，拦截在后台生效。", 12.5f, UiKit.INK2, false));
+        linearLayoutCard2.addView(UiKit.text(this, "在 LSPosed 里启用本模块，然后重启手机。本模块已声明推荐作用域「系统框架」，启用时会自动勾选；如果作用域列表是空的，手动勾一下再重启。装好之后不需要再进这里，拦截在后台生效。", 12.5f, UiKit.INK2, false));
         linearLayout.addView(linearLayoutCard2);
+
+        linearLayout.addView(UiKit.section(this, "反馈"));
+        LinearLayout linearLayoutCard3 = cardBox();
+        linearLayoutCard3.addView(exportRow());
+        linearLayout.addView(linearLayoutCard3);
 
         linearLayout.addView(UiKit.spacer(this, 26.0f));
         TextView textViewText2 = UiKit.text(this, "酷安：乐于吕Max", 11.5f, UiKit.INK3, false);
@@ -2200,7 +2272,7 @@ public class MainActivity extends Activity {
 
         if (!z) {
             linearLayout.addView(UiKit.spacer(this, 10.0f));
-            linearLayout.addView(hintCard("到 LSPosed 里启用本模块，作用域勾选「系统框架」，然后重启手机。"));
+            linearLayout.addView(hintCard("到 LSPosed 里启用本模块（推荐作用域「系统框架」会自动勾上），然后重启手机。"));
         }
     }
 

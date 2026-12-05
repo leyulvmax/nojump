@@ -238,6 +238,101 @@ def add_permission(manifest, perm):
     return head + body, 1
 
 
+def add_meta_data(manifest, name, value, clone_after="xposedsharedprefs"):
+    """在 <application> 里再加一条 <meta-data>。
+
+    LSPosed 的「推荐作用域」就是靠它：meta-data 名叫 xposedscope，
+    值是分号分隔的包名（系统框架是 android），管理器在启用模块时会自动勾上。
+
+    AXML 没有「新建节点」这回事，做法和 add_permission 一样：克隆一个已有的
+    叶子 <meta-data>，把 name / value 两个属性指向池子里新加的字符串。
+    两个属性都是字符串，所以 typedValue 一并改成 TYPE_STRING。
+    """
+    root_type, root_hsize, _root_size = struct.unpack_from("<HHI", manifest, 0)
+    assert root_type == RES_XML_TYPE
+    pool_off = root_hsize
+    strs, utf8, pool_size = read_pool(manifest, pool_off)
+
+    if name in strs:                       # 重打包幂等：已经加过就不再套一层
+        return manifest, 0
+
+    name_idx = len(strs)
+    strs.append(name)
+    value_idx = len(strs)
+    strs.append(value)
+
+    rest_off = pool_off + pool_size
+    rest = bytearray(manifest[rest_off:])
+
+    first = None
+    chosen = None
+    for off, ctype, csize in _iter_chunks(rest):
+        if ctype != START_TAG:
+            continue
+        if strs[struct.unpack_from("<I", rest, off + 20)[0]] != "meta-data":
+            continue
+        stop = None
+        for j, t2, s2 in _iter_chunks(rest[off + csize:]):
+            if t2 == END_TAG:
+                stop = off + csize + j + s2
+                break
+            if t2 == START_TAG:            # 不是叶子节点，不按这套克隆
+                break
+        if stop is None:
+            continue
+        if first is None:
+            first = (off, stop)
+        attr_start, attr_size, attr_count = struct.unpack_from("<HHH", rest, off + 24)
+        if attr_size < 20:
+            attr_size = 20
+        for i in range(attr_count):
+            a = off + 16 + attr_start + i * attr_size
+            if a + 20 > len(rest):
+                break
+            if strs[struct.unpack_from("<I", rest, a + 4)[0]] != "name":
+                continue
+            raw = struct.unpack_from("<I", rest, a + 8)[0]
+            if rest[a + 15] == 0x03 and raw < len(strs) and strs[raw] == clone_after:
+                chosen = (off, stop)
+            break
+        if chosen:
+            break
+
+    span = chosen or first
+    if not span:
+        return manifest, 0
+    start, end = span
+    node = bytearray(rest[start:end])
+
+    attr_start, attr_size, attr_count = struct.unpack_from("<HHH", node, 24)
+    if attr_size < 20:
+        attr_size = 20
+    hits = 0
+    for i in range(attr_count):
+        a = 16 + attr_start + i * attr_size
+        if a + 20 > len(node):
+            break
+        nm = strs[struct.unpack_from("<I", node, a + 4)[0]]
+        if nm == "name":
+            struct.pack_into("<I", node, a + 8, name_idx)
+            node[a + 15] = 0x03
+            struct.pack_into("<I", node, a + 16, name_idx)
+            hits += 1
+        elif nm == "value":
+            struct.pack_into("<I", node, a + 8, value_idx)
+            node[a + 15] = 0x03
+            struct.pack_into("<I", node, a + 16, value_idx)
+            hits += 1
+    if hits < 2:                            # 克隆源没有 value 属性，宁可失败也不写坏
+        return manifest, 0
+
+    out = bytes(rest[:end]) + bytes(node) + bytes(rest[end:])
+    new_pool = build_pool(strs, utf8)
+    body = new_pool + out
+    head = struct.pack("<HHI", RES_XML_TYPE, root_hsize, root_hsize + len(body))
+    return head + body, 1
+
+
 def version_code(name):
     """1.7.9 -> 10709，保证每次发版单调递增"""
     parts = [int(x) for x in name.split(".")]

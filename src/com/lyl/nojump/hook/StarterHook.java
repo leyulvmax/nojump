@@ -359,6 +359,13 @@ public final class StarterHook {
                     Intent intentSafe = Req.replayIntent(Req.intent(objRequest));
                     if (intentSafe != null) {
                         Req.setIntent(objRequest, intentSafe);
+                        // CLEAR_TASK 会先清空目标应用的任务再启动，这时挂着 resultTo 毫无意义：
+                        // 接收方可能就在被清掉的那一层里。显式断开，别让一次「清任务启动」
+                        // 把结果回调挂到一个马上要被销毁的 Activity 上。
+                        if (Req.clearsTask(intentSafe) && Req.resultToObj(objRequest) != null) {
+                            Req.clearResultContext(objRequest);
+                            Diag.log("重放：CLEAR_TASK 与 resultTo 互斥，已断开结果回调");
+                        }
                     }
                     Req.clearIntentCreator(objRequest);
                     // 线程身份也换成原始调用方，让系统里所有「谁在启动」的判断与请求本身一致
@@ -479,36 +486,64 @@ public final class StarterHook {
         if (Diag.first("decide " + strCallingPackage + ">" + decisionDecide.targetPkg + "|" + decisionDecide.action + "|" + decisionDecide.reason)) {
             Diag.log("decide caller=" + strCallingPackage + " uid=" + iCallingUidOrBinder + " target=" + decisionDecide.targetPkg + " action=" + decisionName(decisionDecide.action) + " reason=" + decisionDecide.reason);
         }
-        // 选择器（多候选）不写记录：那一条的目标永远是 intentresolver，对用户没有任何意义，
-        // 只会把真正的拦截记录挤掉。
-        // 目标页面只解析一次：这条链路上「记录」和「确认框的 EXTRA_ACT」都要它，
-        // 原来各算一次，等于把同一个 queryIntentActivities 跑了两遍。
+        // 目标页面只解析一次：这条链路上「记录」和「确认框的 EXTRA_ACT」都要它。
         String strActResolved = (RuleStore.get().keepLog || decisionDecide.action == 1)
                 ? Engine.activityOfResolved(intent) : null;
-        if (decisionDecide.targetPkg != null && !"chooser".equals(decisionDecide.reason)
+        // 选择器（多候选）不写记录：那一条的目标永远是 intentresolver，对用户没有任何意义。
+        // 记录用的几个串只拼一次：这段跑在 ActivityStarter 的 binder 线程上，白拼一次就是白分配一次。
+        boolean logWanted = decisionDecide.targetPkg != null && !"chooser".equals(decisionDecide.reason)
                 && !"resolver-pick".equals(decisionDecide.reason)
                 && !"delegated".equals(decisionDecide.reason)
                 && !"share".equals(decisionDecide.reason)
                 && !decisionDecide.targetPkg.equals(strCallingPackage) && RuleStore.get().keepLog
-                && !isShellDecision(decisionDecide.reason, strCallingPackage, decisionDecide.targetPkg, iCallingUidOrBinder)) {
-            // 日志里记全类名：界面点一条记录就能直接建「只拦这个页面」的规则
-            String strActLog = strActResolved != null ? strActResolved : componentOf(intent);
-            // extras 默认不采集：getExtras() 会触发 Bundle 反序列化，分享类 Intent 动辄几百 KB，
-            // 这一步是同步跑在 ActivityStarter 的线程上的。要排查具体参数再在设置里打开。
-            LogSink.record(System.currentTimeMillis(), strCallingPackage, iCallingUidOrBinder, decisionDecide.targetPkg, strActLog, dataOf(intent), RuleStore.get().logExtras ? Engine.describeExtras(intent) : "", intent.getFlags(), decisionName(decisionDecide.action), decisionDecide.reason);
-        }
+                && !isShellDecision(decisionDecide.reason, strCallingPackage, decisionDecide.targetPkg, iCallingUidOrBinder);
+        // 日志里记全类名：界面点一条记录就能直接建「只拦这个页面」的规则
+        String strActLog = strActResolved != null ? strActResolved : componentOf(intent);
+        // extras 默认不采集：getExtras() 会触发 Bundle 反序列化，分享类 Intent 动辄几百 KB，
+        // 这一步是同步跑在 ActivityStarter 的线程上的。要排查具体参数再在设置里打开。
+        String strExtrasLog = RuleStore.get().logExtras ? Engine.describeExtras(intent) : "";
+        String strDataLog = dataOf(intent);
+        int iFlagsLog = intent.getFlags();
+        // ===== 记录时机 =====
+        // 「询问」必须等确认框真的发出去之后再记。以前在决策那一刻就写 ask，而后面
+        // 还有四条静默放行的出口，于是记录里显示「询问」、实际一个框都没弹，
+        // 用户看到的就是「没点同意却已经跳过去了」。现在每个出口各记各的真实结果。
         if (decisionDecide.action == 2) {
             // 「拒绝」= 这次启动根本不发生。以前拒绝和询问走的是同一条路（改道去确认页），
             // 于是黑名单只是多弹一次框；而系统自己的链式启动确认会抢先接管这一次启动，
             // 用户在那边点「允许」就放行了 —— 黑名单等于没用，记录里也看不到。
             Diag.log("block " + strCallingPackage + " -> " + decisionDecide.targetPkg + " reason=" + decisionDecide.reason);
+            if (logWanted) {
+                LogSink.record(System.currentTimeMillis(), strCallingPackage, iCallingUidOrBinder,
+                        decisionDecide.targetPkg, strActLog, strDataLog, strExtrasLog, iFlagsLog, "block", decisionDecide.reason);
+            }
             return true;
         }
         if (decisionDecide.action == 0) {
+            if (logWanted) {
+                LogSink.record(System.currentTimeMillis(), strCallingPackage, iCallingUidOrBinder,
+                        decisionDecide.targetPkg, strActLog, strDataLog, strExtrasLog, iFlagsLog, "allow", decisionDecide.reason);
+            }
             return false;
         }
-        if (Req.hasFragileContext(objRequest, intent) || Req.userId(objRequest) != 0) {
-            Diag.once("fragile-context 放行 #" + iIncrementAndGet / 100);
+        // 分身/工作资料里的应用：跨用户查包名不可靠，照旧放行，但记录要写「放行」而不是「询问」。
+        if (Req.userId(objRequest) != 0) {
+            Diag.log("user-profile 放行 " + strCallingPackage + " -> " + decisionDecide.targetPkg
+                    + " userId=" + Req.userId(objRequest));
+            if (logWanted) {
+                LogSink.record(System.currentTimeMillis(), strCallingPackage, iCallingUidOrBinder,
+                        decisionDecide.targetPkg, strActLog, strDataLog, strExtrasLog, iFlagsLog, "allow", "other-user");
+            }
+            return false;
+        }
+        // 分屏相邻启动：改道会丢掉并排语义，照旧放行。
+        if (Req.hasFragileContext(objRequest, intent)) {
+            Diag.log("adjacent 放行 " + strCallingPackage + " -> " + decisionDecide.targetPkg
+                    + " flags=0x" + Integer.toHexString(iFlagsLog));
+            if (logWanted) {
+                LogSink.record(System.currentTimeMillis(), strCallingPackage, iCallingUidOrBinder,
+                        decisionDecide.targetPkg, strActLog, strDataLog, strExtrasLog, iFlagsLog, "allow", "adjacent");
+            }
             return false;
         }
         boolean z = Req.resultTo(objRequest) != null;
@@ -516,8 +551,12 @@ public final class StarterHook {
         // 把「这一整次启动」存成快照，用户点「打开」时原样还给系统
         Object objSnapshot = Req.copyRequest(objRequest);
         if (objSnapshot == null) {
-            Diag.once("请求快照失败，本次直接放行");
+            Diag.log("snapshot-fail 放行 " + strCallingPackage + " -> " + decisionDecide.targetPkg);
             LogSink.info("快照失败，直接放行 " + strCallingPackage + " -> " + decisionDecide.targetPkg);
+            if (logWanted) {
+                LogSink.record(System.currentTimeMillis(), strCallingPackage, iCallingUidOrBinder,
+                        decisionDecide.targetPkg, strActLog, strDataLog, strExtrasLog, iFlagsLog, "allow", "snapshot-fail");
+            }
             return false;
         }
         // 拦截这一刻的调用方身份，连同快照一起存下来。
@@ -543,8 +582,13 @@ public final class StarterHook {
         String strToken = TokenRegistry.put(objSnapshot, new Intent(intent), strCallingPackage,
                 decisionDecide.targetPkg, decisionDecide.host, z,
                 uidRecord, pidRecord, realUidRecord, realPidRecord);
-        Intent intentBuildConfirm = Router.buildConfirm(strToken, decisionDecide, strCallingPackage, decisionDecide.targetPkg, decisionDecide.host, dataOf(intent), z, iRequestCode);
+        Intent intentBuildConfirm = Router.buildConfirm(strToken, decisionDecide, strCallingPackage, decisionDecide.targetPkg, decisionDecide.host, strDataLog, z, iRequestCode);
         if (intentBuildConfirm == null) {
+            Diag.log("confirm-null 放行 " + strCallingPackage + " -> " + decisionDecide.targetPkg);
+            if (logWanted) {
+                LogSink.record(System.currentTimeMillis(), strCallingPackage, iCallingUidOrBinder,
+                        decisionDecide.targetPkg, strActLog, strDataLog, strExtrasLog, iFlagsLog, "allow", "confirm-null");
+            }
             return false;
         }
         // 普通询问也要带上目标页面：用户第一次遇到就能直接选「只对这个页面生效」
@@ -565,10 +609,21 @@ public final class StarterHook {
             Req.setCallingUid(objRequest, 1000, "android");
             asSystem();
             Diag.log("ask " + strCallingPackage + " -> " + decisionDecide.targetPkg
+                    + " flags=0x" + Integer.toHexString(iFlagsLog)
                     + " hook=" + (android.os.SystemClock.elapsedRealtime() - tStart) + "ms");
+            // 到这一步才是「真的问了」：记录跟着改道结果走，不再提前写。
+            if (logWanted) {
+                LogSink.record(System.currentTimeMillis(), strCallingPackage, iCallingUidOrBinder,
+                        decisionDecide.targetPkg, strActLog, strDataLog, strExtrasLog, iFlagsLog, "ask", decisionDecide.reason);
+            }
             return false;
         }
+        Diag.log("redirect-fail 放行 " + strCallingPackage + " -> " + decisionDecide.targetPkg);
         LogSink.info("改道失败：mRequest.intent 不可写，本次放行");
+        if (logWanted) {
+            LogSink.record(System.currentTimeMillis(), strCallingPackage, iCallingUidOrBinder,
+                    decisionDecide.targetPkg, strActLog, strDataLog, strExtrasLog, iFlagsLog, "allow", "redirect-fail");
+        }
         return false;
     }
 }
