@@ -32,6 +32,13 @@ public final class K {
     public static final String EXTRA_REASON = "aj.reason";
     public static final String EXTRA_REQUEST_CODE = "aj.req_code";
     public static final String EXTRA_SNAPSHOT = "aj.snapshot";
+    /**
+     * 这一次询问只对本次生效，确认页不显示「记住选择」与规则作用范围。
+     *
+     * 用在增强模式下「微信自己点小程序」：来源和目标都是微信，存成规则会连带
+     * 影响外部 App 唤起小程序的判定（规则查询会退到 caller 自己那一侧）。
+     */
+    public static final String EXTRA_ONESHOT = "aj.oneshot";
     /** sync 时带上 App 侧镜像的规则 JSON，系统侧据此补齐缺失的规则 */
     public static final String EXTRA_RULES = "aj.rules";
     public static final String EXTRA_TARGET_LABEL = "aj.target_label";
@@ -60,6 +67,8 @@ public final class K {
     public static final String EXTRA_OP_DIAG = "aj.op_diag";
     /** 微信小程序唤起确认（关掉 = 允许外部 App 直接把你送进小程序） */
     public static final String EXTRA_OP_APPBRAND = "aj.op_appbrand";
+    /** 增强模式：应用在自己内部另起一个窗口时也问 */
+    public static final String EXTRA_OP_ENHANCE = "aj.op_enhance";
 
     /** 诊断事件目录：events.jsonl（一行一条）+ meta.json（计数） */
     public static final String DIAG_DIR = "/data/system/appjump/diag";

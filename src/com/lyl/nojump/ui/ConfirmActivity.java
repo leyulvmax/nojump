@@ -79,6 +79,10 @@ public class ConfirmActivity extends Activity {
     private String host = "";
     private String act = "";
     private int mode = 1;
+    /** 一次性询问：不显示「记住选择」，也不给规则作用范围（增强模式下微信自己点小程序） */
+    private boolean oneShot;
+    /** 判定原因：决定标题怎么写（例如内部另开窗口时目标名要加后缀） */
+    private String reason = "";
     private LinearLayout sheet;
     private View scrim;
     /** 横屏：卡片收窄居中、行高压缩、去掉抓手，全部靠这一处判断 */
@@ -240,7 +244,8 @@ public class ConfirmActivity extends Activity {
         colAct.addView(linearLayoutDecision, lpDecision);
 
         // 5) 保存为规则：来源和目标都得能落到规则里才给这个开关
-        boolean ruleable = this.targetPkg != null && this.targetPkg.length() > 0 && callerUsable();
+        //    一次性询问（增强模式下微信自己点小程序）不给 —— 那条规则会连带影响外部唤起
+        boolean ruleable = !this.oneShot && this.targetPkg != null && this.targetPkg.length() > 0 && callerUsable();
         if (ruleable) {
             LinearLayout.LayoutParams lpSave = new LinearLayout.LayoutParams(-1, -2);
             lpSave.topMargin = UiKit.dp(this, this.land ? 8.0f : 10.0f);
@@ -258,7 +263,8 @@ public class ConfirmActivity extends Activity {
         // 7) 说明
         LinearLayout linearLayoutNote = UiKit.row(this);
         linearLayoutNote.addView(UiKit.glyph(this, Glyph.INFO, UiKit.INK3, 14.0f));
-        String strNote = ruleable ? "当前选择仅对本次生效，不会保存规则。"
+        String strNote = this.oneShot ? "增强模式：微信里每次打开小程序都会问，不存成规则。"
+                : ruleable ? "当前选择仅对本次生效，不会保存规则。"
                 : (this.targetPkg == null || this.targetPkg.length() == 0
                         ? "打开方式由系统选择器决定，这一次不记规则。"
                         : "来源包名未知，这一次不记规则。");
@@ -516,14 +522,21 @@ public class ConfirmActivity extends Activity {
             addScopeRow(linearLayoutCard, SCOPE_PAGE, "仅相同目标页面", strPageSub);
             linearLayoutCard.addView(UiKit.divider(this, 45.0f));
         }
-        addScopeRow(linearLayoutCard, SCOPE_APP, "相同应用之间的所有跳转",
-                "从「" + strCallerName + "」跳到「" + strTargetAppName + "」的所有页面都拦");
-        linearLayoutCard.addView(UiKit.divider(this, 45.0f));
+        // 「相同应用之间的所有跳转」只在跨应用时才有意义。
+        // 来源和目标都是酷安时，它退化成「酷安内部所有跳转都拦」—— 任何应用都不会
+        // 「唤起自己」，用户选它只会把自己点广告之外的正常翻页也一起拦掉，所以直接不显示。
+        boolean zSameApp = this.callerPkg != null && this.callerPkg.equals(this.targetPkg);
+        if (!zSameApp) {
+            addScopeRow(linearLayoutCard, SCOPE_APP, "相同应用之间的所有跳转",
+                    "从「" + strCallerName + "」跳到「" + strTargetAppName + "」的所有页面都拦");
+            linearLayoutCard.addView(UiKit.divider(this, 45.0f));
+        }
         addScopeRow(linearLayoutCard, SCOPE_ANY, "该应用以后跳转到任何应用",
                 "「" + strCallerName + "」的跳转一律自动处理");
 
-        // 没有明确的 Activity 时第一项不存在，默认落到「相同应用之间」
-        this.scope = zHasAct ? SCOPE_PAGE : SCOPE_APP;
+        // 没有明确的 Activity 时第一项不存在：同包落到「该应用以后跳转到任何应用」
+        // （第二项已被隐藏），跨应用仍是「相同应用之间的所有跳转」。
+        this.scope = zHasAct ? SCOPE_PAGE : (zSameApp ? SCOPE_ANY : SCOPE_APP);
         paintDots();
         return linearLayoutCard;
     }
@@ -986,6 +999,16 @@ public class ConfirmActivity extends Activity {
         if (this.targetPkg == null || this.targetPkg.length() == 0) {
             return "其他应用";
         }
+        // 增强模式下「应用在自己内部另开一个窗口」：目标和来源是同一个应用，
+        // 照直写就成了「酷狗 正在尝试打开 酷狗」，读起来像莫名其妙的自指。
+        if ("inner-window".equals(this.reason)) {
+            return label(this.targetPkg) + "（新窗口）";
+        }
+        // 广告 SDK 的激励视频 / 插屏页同样落在宿主自己的包里，写「酷安」会让人
+        // 以为是要打开酷安本身。点明是广告页，用户才知道这一下会盖掉当前内容。
+        if ("ad-activity".equals(this.reason)) {
+            return label(this.targetPkg) + "（广告页）";
+        }
         return label(this.targetPkg);
     }
 
@@ -1048,6 +1071,8 @@ public class ConfirmActivity extends Activity {
             this.host = safe(intent.getStringExtra(K.EXTRA_HOST));
             this.act = safe(intent.getStringExtra(K.EXTRA_ACT));
             this.mode = intent.getIntExtra(K.EXTRA_MODE, 1);
+            this.oneShot = intent.getBooleanExtra(K.EXTRA_ONESHOT, false);
+            this.reason = safe(intent.getStringExtra(K.EXTRA_REASON));
             long j = intent.getLongExtra(K.EXTRA_T0, 0L);
             UiKit.init(this);
             WindowManager.LayoutParams attributes = getWindow().getAttributes();

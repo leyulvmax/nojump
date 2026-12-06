@@ -14,7 +14,8 @@
 
 | 版本 | 说明 | 下载 |
 |---|---|---|
-| **v1.8.10** | 最新版 · 拦一次就记住，不再要求连拒两次 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [jsDelivr 直链](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.10/nojump-1.8.10.apk) |
+| **v1.9.1** | 最新版 · 应用内部的跳转也能看、能只拦那一页 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [jsDelivr 直链](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.9.1/nojump-1.9.1.apk) |
+| v1.8.10 | 拦一次就记住，不再要求连拒两次 | [nojump-1.8.10.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.10/nojump-1.8.10.apk) |
 | v1.8.9 | 小程序规则所有入口都生效、点规则看详情 | [nojump-1.8.9.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.9/nojump-1.8.9.apk) |
 | v1.8.8 | 小程序不再闪白、不必拒绝两次 | [nojump-1.8.8.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.8/nojump-1.8.8.apk) |
 | v1.8.7 | 商店跳转可拦 | [nojump-1.8.7.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.7/nojump-1.8.7.apk) |
@@ -26,7 +27,7 @@
 | v1.8.1 | 规则导入导出 | [nojump-1.8.1.apk](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.1.apk) |
 | v1.8.0 | 首版 | [nojump-1.8.0.apk](https://gitee.com/leyulvmax/appjump/raw/master/nojump-1.8.0.apk) |
 
-主仓库在 GitHub（[leyulvmax/nojump](https://github.com/leyulvmax/nojump)），后续版本只在 GitHub 发布；Gitee 仓库归档到 **v1.8.2** 为止，之后不再更新。
+主仓库在 GitHub（[leyulvmax/nojump](https://github.com/leyulvmax/nojump)），发行页与 APK 都在那边；Gitee 是镜像，额外负责一件事——挂更新清单 `update.json`（国内直连 GitHub 常不通，App 靠这份看有没有新版），清单里的下载地址仍然指回 GitHub。
 
 安装前请确认已装 LSPosed（Magisk / KernelSU + Zygisk）。装完在 LSPosed 里启用模块、作用域勾选**系统框架**，然后重启手机。之后不需要再打开它。
 
@@ -97,6 +98,21 @@
 ---
 
 ## 更新说明
+
+### v1.9.1
+
+这一版把「拦跳转」从跨应用扩到了应用内部：以前一个应用自己另开的窗口、点开的广告页，全在放行里走过。1.8.11–1.8.17 是这一轮的内部号，没单独发，一起收在这里。
+
+- **最近记录多一栏「同应用」**：同一应用内部的 Activity 唤起现在也记了。原来 `caller == target` 整条丢掉，因为量太大 —— 应用每翻一屏都写一行。现在按「来源 + 页面」1.5 秒去重，带具体原因的（小程序 / 广告页 / 新窗口 / 已命中规则）不参与去重，留下的是真值得看的那几条。
+- **点一条同应用记录，只给「只拦这个页面 / 只放行这个页面」**：不给「整个应用」——那等于把它内部每次翻页都拦死。存出来是来源与目标都写实等于自己的规则，判定排在广告页识别之前。
+- **广告页识别默认生效**：穿山甲激励视频这类页注册在宿主包里、同任务内启动、不带新任务标志，以前稳稳命中「同应用放行」；酷安点广告时确认框还在，广告页已经开了。现在按 41 条广告 SDK 包名特征（穿山甲 / GroMore / 优量汇 / 快手 / Mintegral / AdMob / AppLovin 等）先认页，认出来就走询问，确认框目标名显示「酷安（广告页）」。
+- **增强模式退成兜底**：只问「认不出的新窗口」——同包启动却带了 NEW_TASK / MULTIPLE_TASK / NEW_DOCUMENT / CLEAR_TASK 的才补问一次，应用内普通翻页不动。
+- **修一个无声拦截**：桌面点微信、微信里再点小程序，被当成「外部唤起的中转跳」直接挡掉、连框都没有。打点条件收紧成「真的像一次小程序唤起」，且必须确实弹过框在等决定才挡。
+- **同包时不再给「相同应用之间的所有跳转」**：酷安 → 酷安（广告页）还列这一项，读起来像自指。跨应用仍保留三项。
+- **检查更新不再被旧镜像盖住**：以前三个源按顺序试、谁先回来听谁的，国内直连 GitHub 不通就落到 Gitee，而 Gitee 那份清单停在 1.8.2 —— 结果是永远「已是最新」。现在三个源并行请求、取 `versionCode` 最大的那份，落后的镜像自动出局；全部失败才报错。
+- **规则导入导出带上同应用规则**：`src == dst` 的规则原样写出、原样读回，测过删掉再导入能完整恢复。
+- 顺手把 Hook 心跳版本号跟着发版号走（之前停在 1.8.10，界面会显示成「v1.8.17 · Hook 1.8.10」，看着像装了两个版本）。
+- 单测：AppBrandRuleTest 60 项、AlipayTest 11 项、RuleTest 31 项、TokenRegistryTest 14 项、DiagBusTest 11 项、UpdatePickerTest 8 项全过。
 
 ### v1.8.10
 
@@ -220,7 +236,7 @@
 build.sh          javac → d8 → 重组 apk（改包名/版本号/图标/权限）→ zipalign → apksigner
 patch_manifest.py 直接改二进制 AXML：字符串池替换、加 uses-permission、改 versionCode
 patch_icon.py     改 res/r2.xml 的矢量路径与配色
-src/              37 个 Java 文件，约 10900 行
+src/              43 个 Java 文件，约 14500 行
 libs/xp.jar       Xposed API 桩，仅编译期使用（Apache-2.0，来自 LSPosed）
 ```
 
@@ -237,19 +253,21 @@ bash build.sh
 ### 发版顺序（标签要打在最终提交上）
 
 1. 改代码 → `build.sh` 把 `VER_NEW` 提到新版本 → 打包
-2. `update.json` 的 `versionCode` / `versionName` / `note` 同步成新版本
-3. 新 APK 与 `src/` 同步进仓库，`git add -A && git commit && git push github main`
-4. **确认 GitHub 已经是刚才那次提交**，再建发行版（Releases）：标签填 `v<版本>`、目标分支选 `main`、附件传 `nojump-<版本>.apk`、不勾「预发布」
-5. 发行版建好后不要再往里推功能提交 —— 标签是固定的，之后的提交不会进源码包
+2. `update.json` 的 `versionCode` / `versionName` / `note` / `urlAlt` 同步成新版本
+3. 新 APK 与 `src/` 同步进仓库，`git add -A && git commit`
+4. 打标签并双推：`git push origin master --tags`（Gitee，清单靠它）+ `git push github master:main --tags`（GitHub，本地叫 master、远端默认分支叫 main）
+5. **确认 GitHub 已经是刚才那次提交**，再建发行版（Releases）：标签填 `v<版本>`、目标分支选 `main`、附件传 `nojump-<版本>.apk`、不勾「预发布」
+6. 发行版建好后不要再往里推功能提交 —— 标签是固定的，之后的提交不会进源码包
 
-> 从 v1.8.2 起只发 GitHub，Gitee 仓库停在 1.8.2 不再更新。想给国内用户留一条能连上的更新链路，靠的是下面 `jsDelivr` 那条镜像，不用再手动同步 Gitee。
+> GitHub 是主仓库（发行页、Release 附件、jsDelivr 镜像都跟着它）；Gitee 是镜像，同时挂 `update.json`（国内直连 GitHub 不通时 App 靠它检查更新）。两边都要推，漏了 Gitee 就等于新版发不出去。
 
 标签名不能复用（已发布过会提示「该标签已经存在发行版」），删标签会连带删掉发行版和附件。想更明确地控制标签指向，也可以先打标签再建发行版：
 
 ```bash
 git checkout master && git pull
-git tag -a v1.8.2 -m "v1.8.2"
-git push github v1.8.2
+git tag -a v1.9.1 -m "v1.9.1"
+git push origin master --tags
+git push github master:main --tags
 ```
 
 ---
@@ -260,17 +278,17 @@ git push github v1.8.2
 
 ```json
 {
-  "versionCode": 10810,
-  "versionName": "1.8.10",
+  "versionCode": 10901,
+  "versionName": "1.9.1",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.10/nojump-1.8.10.apk",
+  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.9.1/nojump-1.9.1.apk",
   "note": "本次改了什么"
 }
 ```
 
-发新版时把 `versionCode` / `versionName` / `note` 改掉、把 `url` 指向新的发行页，提交并推到 GitHub 即可。
+**清单只在 Gitee 维护**（`gitee.com/leyulvmax/appjump` 的 `master`）：发新版把 `versionCode` / `versionName` / `note` 改掉，`urlAlt` 钉到新 tag，提交推上去就行。`url` 不跟着改，它永远指向 GitHub 的发行页 —— 清单挂在国内可达的地方，包还是从 GitHub 下。
 
-App 端按顺序试这三个地址，谁先回来用谁（国内直连 GitHub 经常不通，所以 GitHub 之后跟了 jsDelivr 和 Gitee 两条备用）：
+App 端三个地址**并行**请求（10 秒截止），全部回来后取 `versionCode` 最大的那一份：
 
 ```
 https://raw.githubusercontent.com/leyulvmax/nojump/main/update.json
@@ -278,9 +296,11 @@ https://cdn.jsdelivr.net/gh/leyulvmax/nojump@main/update.json
 https://gitee.com/leyulvmax/appjump/raw/master/update.json
 ```
 
-`versionCode` 比当前安装的大才会提示更新。`urlAlt` 是备用下载地址（可以直接给 APK 直链），弹窗里会多出一行「GitHub 打不开？走备用下载页」。
+并行 + 取最大是 1.9.1 改的：以前「谁先回来听谁的」，国内必然落到 Gitee，而 Gitee 那份停更时会返回一个比当前安装还小的版本号，于是永远显示「已是最新」。现在落后的源只是不赢，不会再把新版本藏起来；三个都失败才报错，文案带第一个错误。
 
-备用直链用 jsDelivr 并**钉在 tag 上**（`@v1.8.10`）而不是 `@main`：jsDelivr 对分支有缓存，换版本后可能还发旧包；tag 是不可变的，指哪打哪。Gitee 那份停在 1.8.2，只当最后一道兜底 —— 它永远不会再报「有新版本」，不会造成误提示。
+`versionCode` 比当前安装的大才会提示更新。`urlAlt` 是备用下载地址（APK 直链），弹窗里会多出一行「GitHub 打不开？走备用下载页」。
+
+备用直链用 jsDelivr 并**钉在 tag 上**（`@v1.9.1`）而不是 `@main`：jsDelivr 对分支有缓存，换版本后可能还发旧包；tag 是不可变的，指哪打哪。
 
 ---
 

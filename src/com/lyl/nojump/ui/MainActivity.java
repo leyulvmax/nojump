@@ -83,6 +83,7 @@ public class MainActivity extends Activity {
     private Toggle paySwitch;
     private Toggle extrasSwitch;
     private Toggle appBrandSwitch;
+    private Toggle enhanceSwitch;
     private LinearLayout logBox;
     /** 记录页当前看哪一栏：0 = 其他应用，1 = 系统应用被自动放行的 */
     private int logBucket;
@@ -870,7 +871,9 @@ public class MainActivity extends Activity {
 
         linearLayout.addView(UiKit.section(this, "排查"));
         LinearLayout linearLayoutCardDiag = cardBox();
-        navCard(linearLayoutCardDiag, Glyph.LIST, UiKit.ACCENT, "诊断记录", "看某次跳转进没进 Hook、被什么条件过滤", new View.OnClickListener() {
+        // 图标不能再用 LIST：refresh() 按图标认「规则」那一行，好把「已设置 N 条」写进它的
+        // 副标题；诊断入口用同一个图标就会被顶掉，副标题变成「已设置 18 条」。
+        navCard(linearLayoutCardDiag, Glyph.SEARCH, UiKit.ACCENT, "诊断记录", "看某次跳转进没进 Hook、被什么条件过滤", new View.OnClickListener() {
             @Override
             public void onClick(View view) {
                 DiagPage.open(MainActivity.this, MainActivity.this.root,
@@ -904,6 +907,17 @@ public class MainActivity extends Activity {
             public void onChange(boolean z) {
                 MainActivity.this.rules.askAppBrand = z;
                 RulesRepo.setAskAppBrand(MainActivity.this, z);
+            }
+        });
+        linearLayoutCard2.addView(UiKit.divider(this, 18.0f));
+        // 增强模式：广告 SDK 的展示页（穿山甲、优量汇这类）默认就拦，不依赖这个开关。
+        // 这一项补的是「认不出广告特征」的那些：自研广告页、渠道定制页、插件化加载的页面，
+        // 类名里不带 SDK 包名，只剩「另起一个窗口」这一个通用特征，见 Engine.isExtraWindow。
+        this.enhanceSwitch = addSwitch(linearLayoutCard2, Glyph.EYE, "增强模式：认不出的新窗口也问", "广告页默认就会拦；这里再补上认不出的——应用在自己里面另起一个窗口时也问一句。从通知、WebView 起页面的地方会多问几次，嫌烦就关掉", this.rules.enhance, new Toggle.Listener() {
+            @Override
+            public void onChange(boolean z) {
+                MainActivity.this.rules.enhance = z;
+                RulesRepo.setEnhance(MainActivity.this, z);
             }
         });
         linearLayout.addView(linearLayoutCard2);
@@ -1551,7 +1565,11 @@ public class MainActivity extends Activity {
         linearLayoutTop.addView(UiKit.gap(this, 7.0f));
         linearLayoutTop.addView(UiKit.text(this, strArr[0], 11.0f, UiKit.INK3, false), new LinearLayout.LayoutParams(0, -2, 1.0f));
         linearLayoutColumn.addView(linearLayoutTop);
-        TextView textViewRoute = UiKit.text(this, shortName(strArr[1]) + "  →  " + shortName(strArr[2]), 13.5f, UiKit.INK, false);
+        // 同应用那条来源和目标相同，写成「酷安 → 酷安」等于没说。改成「酷安（同应用）」，
+        // 和确认框里「酷安（广告页）/（新窗口）」的说法保持一致。
+        TextView textViewRoute = UiKit.text(this, strArr[1].equals(strArr[2])
+                ? shortName(strArr[1]) + "（同应用）"
+                : shortName(strArr[1]) + "  →  " + shortName(strArr[2]), 13.5f, UiKit.INK, false);
         LinearLayout.LayoutParams layoutParamsRoute = new LinearLayout.LayoutParams(-1, -2);
         layoutParamsRoute.topMargin = UiKit.dp(this, 4.0f);
         linearLayoutColumn.addView(textViewRoute, layoutParamsRoute);
@@ -1603,6 +1621,18 @@ public class MainActivity extends Activity {
         return Rules.normalizeAct(str2.substring(0, iIndexOf), str2.substring(iIndexOf + 1));
     }
 
+    /**
+     * 规则的标题：跨应用写成「A → B」，同应用写成「A（同应用）」。
+     * 后者的来源和目标必然相同，硬写成「酷安 → 酷安」等于没说 —— 和记录页、
+     * 确认框里「酷安（广告页）」的说法保持一致。
+     */
+    private String ruleTitle(Rules.Rule rule) {
+        if (rule.src != null && rule.src.equals(rule.dst)) {
+            return shortName(rule.src) + "（同应用）";
+        }
+        return shortName(rule.src) + "  →  " + shortName(rule.dst);
+    }
+
     private View ruleRow(final Rules.Rule rule) {
         LinearLayout linearLayoutRow = UiKit.row(this);
         linearLayoutRow.setPadding(UiKit.dp(this, 18.0f), UiKit.dp(this, 13.0f), UiKit.dp(this, 14.0f), UiKit.dp(this, 13.0f));
@@ -1611,7 +1641,7 @@ public class MainActivity extends Activity {
                 rule.allow ? UiKit.OK_SOFT : UiKit.DANGER_SOFT));
         linearLayoutRow.addView(UiKit.gap(this, 14.0f));
         LinearLayout linearLayoutColumn = UiKit.column(this);
-        TextView textViewTitle = UiKit.text(this, shortName(rule.src) + "  →  " + shortName(rule.dst), 14.0f, UiKit.INK, true);
+        TextView textViewTitle = UiKit.text(this, ruleTitle(rule), 14.0f, UiKit.INK, true);
         textViewTitle.setSingleLine(true);
         textViewTitle.setEllipsize(TextUtils.TruncateAt.END);
         linearLayoutColumn.addView(textViewTitle);
@@ -1641,9 +1671,10 @@ public class MainActivity extends Activity {
     /** 点一条规则：居中弹一张详情卡，删除是卡里单独的按钮，不再藏在右边的状态字上 */
     private void showRuleDialog(final Rules.Rule rule) {
         boolean zAct = rule.isActRule();
+        boolean zSamePkg = rule.src != null && rule.src.equals(rule.dst);
         String strAction = rule.allow ? "允许" : "拦截";
         String strScope = zAct ? "仅 " + Rules.shortAct(rule.act) : "整个应用";
-        Sheet sheet = Sheet.center(this, shortName(rule.src) + "  →  " + shortName(rule.dst),
+        Sheet sheet = Sheet.center(this, ruleTitle(rule),
                 strAction + " · " + strScope);
         LinearLayout linearLayoutColumn = UiKit.column(this);
         int iDp = UiKit.dp(this, 20.0f);
@@ -1654,8 +1685,14 @@ public class MainActivity extends Activity {
         if (rule.host != null && !"*".equals(rule.host)) {
             addRuleDetail(linearLayoutColumn, "网站", rule.host, UiKit.INK);
         }
-        addRuleDetail(linearLayoutColumn, "来源", pkgText(rule.src), UiKit.INK);
-        addRuleDetail(linearLayoutColumn, "目标", pkgText(rule.dst), UiKit.INK);
+        // 同应用规则（记录页「同应用」栏里存出来的）来源和目标必然是同一个应用，
+        // 写两行「来源 / 目标」等于同一串字说两遍，只留一行。
+        if (zSamePkg) {
+            addRuleDetail(linearLayoutColumn, "应用", pkgText(rule.src), UiKit.INK);
+        } else {
+            addRuleDetail(linearLayoutColumn, "来源", pkgText(rule.src), UiKit.INK);
+            addRuleDetail(linearLayoutColumn, "目标", pkgText(rule.dst), UiKit.INK);
+        }
         if (zAct) {
             // 全类名四五十个字符，右对齐会从中间硬折行（LaunchAct / ivity），单独占一行左对齐
             addRuleBlock(linearLayoutColumn, "页面 · " + Rules.shortAct(rule.act), rule.act);
@@ -2134,11 +2171,18 @@ public class MainActivity extends Activity {
         // 小程序那一堆代理页/容器页折成一类，和确认框里存出来的规则保持一致
         final String strAct = Rules.canonicalAct(str3);
         final boolean zHasAct = strAct != null && !strAct.isEmpty();
+        // 同应用内部的跳转：来源和目标相同。这里不给「整个应用」那两个选项 ——
+        // 「拦掉酷安所有跳转」实际是把这个应用内部每一次翻页都拦死，等于把应用废了，
+        // 用户点一下很难意识到后果。只留页面级规则，要拦哪个页面就拦哪个页面。
+        final boolean zSamePkg = str.equals(str2);
         LinearLayout linearLayoutColumn = UiKit.column(this);
         int iDp = UiKit.dp(this, 18.0f);
         linearLayoutColumn.setPadding(iDp, 0, iDp, UiKit.dp(this, 4.0f));
-        Sheet sheet = Sheet.make(this, shortName(str) + "  →  " + shortName(str2),
-                zHasAct ? "目标页面 · " + Rules.shortAct(strAct) : "这条记录没有具体页面，只能按整个应用建规则");
+        Sheet sheet = Sheet.make(this, zSamePkg
+                        ? shortName(str) + "（同应用）"
+                        : shortName(str) + "  →  " + shortName(str2),
+                zHasAct ? "目标页面 · " + Rules.shortAct(strAct)
+                        : (zSamePkg ? "这条记录没有具体页面，没法建规则" : "这条记录没有具体页面，只能按整个应用建规则"));
 
         if (zHasAct) {
             linearLayoutColumn.addView(optionRow(Glyph.PAGE, "只拦这个页面", Rules.shortAct(strAct), UiKit.DANGER, new Runnable() {
@@ -2156,19 +2200,27 @@ public class MainActivity extends Activity {
             }));
             linearLayoutColumn.addView(UiKit.divider(this, 14.0f));
         }
-        linearLayoutColumn.addView(optionRow(Glyph.BAN, "拦截整个应用", "来自 " + shortName(str) + " 的所有跳转", UiKit.DANGER, new Runnable() {
-            @Override
-            public void run() {
-                applyRule(str, str2, "*", false);
-            }
-        }));
-        linearLayoutColumn.addView(UiKit.divider(this, 14.0f));
-        linearLayoutColumn.addView(optionRow(Glyph.CHECK, "放行整个应用", "来自 " + shortName(str) + " 的所有跳转", UiKit.OK, new Runnable() {
-            @Override
-            public void run() {
-                applyRule(str, str2, "*", true);
-            }
-        }));
+        if (!zSamePkg) {
+            linearLayoutColumn.addView(optionRow(Glyph.BAN, "拦截整个应用", "来自 " + shortName(str) + " 的所有跳转", UiKit.DANGER, new Runnable() {
+                @Override
+                public void run() {
+                    applyRule(str, str2, "*", false);
+                }
+            }));
+            linearLayoutColumn.addView(UiKit.divider(this, 14.0f));
+            linearLayoutColumn.addView(optionRow(Glyph.CHECK, "放行整个应用", "来自 " + shortName(str) + " 的所有跳转", UiKit.OK, new Runnable() {
+                @Override
+                public void run() {
+                    applyRule(str, str2, "*", true);
+                }
+            }));
+        } else if (!zHasAct) {
+            linearLayoutColumn.addView(optionRow(Glyph.BAN, "没有可拦的页面", "同应用记录不给「整个应用」，会把这个应用内部所有跳转都拦死", UiKit.INK3, new Runnable() {
+                @Override
+                public void run() {
+                }
+            }));
+        }
         sheet.content(linearLayoutColumn);
         sheet.buttons("取消", null, null, null);
         sheet.show();
@@ -2564,6 +2616,9 @@ public class MainActivity extends Activity {
             this.extrasSwitch.setChecked(this.rules.logExtras, false);
             this.sysAppSwitch.setChecked(this.rules.allowSystemApps, false);
             this.paySwitch.setChecked(this.rules.allowPayment, false);
+            if (this.enhanceSwitch != null) {
+                this.enhanceSwitch.setChecked(this.rules.enhance, false);
+            }
         }
         if (this.allowSub != null) {
             this.allowSub.setText("已放行 " + this.rules.allowCallerPackages.size() + " 个应用发起的跳转");
@@ -2581,10 +2636,12 @@ public class MainActivity extends Activity {
         this.logBox.removeAllViews();
         // 分栏放在记录卡片上方，随 refresh 一起重建，选中态就不会和实际数据错位
         this.logBox.addView(logTabs());
-        List<String[]> listTailLog = RulesRepo.tailLog(this, 30, this.logBucket == 1);
+        List<String[]> listTailLog = RulesRepo.tailLog(this, 30, this.logBucket);
         if (listTailLog.isEmpty()) {
             this.logBox.addView(hintCard(this.logBucket == 1
                     ? "还没有被自动放行的系统应用。装应用、跳商店、弹权限框这类走「系统应用放行」时，会记在这里。"
+                    : this.logBucket == 2
+                    ? "还没有同应用内部的跳转记录。应用里点进另一个页面、弹出广告页或小程序容器时，会记在这里。"
                     : "暂无记录。"));
             return;
         }
@@ -2616,7 +2673,7 @@ public class MainActivity extends Activity {
         this.logBox.addView(linearLayoutCard2);
     }
 
-    /** 记录分栏：默认栏只放会真的弹框/被拦的跳转，系统应用自动放行单独一栏 */
+    /** 记录分栏：跨应用（会弹框/被拦的）、系统应用自动放行、同应用内部的页面跳转 */
     private View logTabs() {
         LinearLayout linearLayoutRow = UiKit.row(this);
         LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(-1, -2);
@@ -2625,6 +2682,8 @@ public class MainActivity extends Activity {
         linearLayoutRow.addView(logTab("其他应用", 0), new LinearLayout.LayoutParams(0, -2, 1.0f));
         linearLayoutRow.addView(UiKit.gap(this, 8.0f));
         linearLayoutRow.addView(logTab("系统应用", 1), new LinearLayout.LayoutParams(0, -2, 1.0f));
+        linearLayoutRow.addView(UiKit.gap(this, 8.0f));
+        linearLayoutRow.addView(logTab("同应用", 2), new LinearLayout.LayoutParams(0, -2, 1.0f));
         return linearLayoutRow;
     }
 

@@ -16,22 +16,29 @@ import org.json.JSONObject;
  * 请求里不带任何设备信息 —— 加了 INTERNET 权限就得对得起它。
  *
  * 地址留在这里而不是塞进资源里：改一行重新编译即可，不用碰别的代码。
- * 两个地址按顺序尝试，第一个是给国内网络准备的（raw.githubusercontent 经常连不上）。
+ * 三个地址**同时**拉，谁报的 versionCode 大用谁（见 {@link #pickBest}）。
  */
 public final class UpdateChecker {
 
     /**
-     * 更新清单地址，按顺序尝试，第一个成功就用它。
+     * 更新清单地址，并行请求，取 versionCode 最大的那一份。
      *
-     * 主源在 GitHub；国内直连 github 的两个域名经常连不上，所以后面跟了 jsDelivr
-     * （它镜像 GitHub、国内一般能通），最后才是 Gitee 的旧地址兜底。
-     * 三个地址放的是同一份 update.json，谁先回来听谁的。
+     * 清单只在 Gitee 维护（发版时改这一个文件就够），下载地址仍然指回 GitHub /
+     * 备用页，装机包不从这里走。GitHub raw 和 jsDelivr 留着纯粹是冗余：国内
+     * raw.githubusercontent 经常被解析到 127.0.0.1、cdn.jsdelivr 的 TLS 会被重置，
+     * 但它俩在别的网络下又可能是唯一能通的，所以三个都问，谁新听谁的。
+     *
+     * 以前是「谁先回来听谁的」，结果国内必然落到最快回来的那个：
+     * 镜像只要比主源旧，新版本就被这条旧清单盖住，界面显示「已是最新」。
      */
     private static final String[] URLS = {
+            "https://gitee.com/leyulvmax/appjump/raw/master/update.json",
             "https://raw.githubusercontent.com/leyulvmax/nojump/main/update.json",
             "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@main/update.json",
-            "https://gitee.com/leyulvmax/appjump/raw/master/update.json",
     };
+
+    /** 三个源并行，等这么久还没回来的就不再等了（单个请求自己 6s/8s 会超时） */
+    private static final long TOTAL_WAIT_MS = 10000L;
 
     private static final String SP = "appjump_update";
     private static final String K_TS = "checked_at";
@@ -195,24 +202,92 @@ public final class UpdateChecker {
         thread.start();
     }
 
-    private static Result fetch(Context ctx) {
-        String[] urls = URLS;
-        boolean configured = false;
-        for (String u : urls) {
-            if (u.contains("CHANGE_ME")) {
-                continue;
-            }
-            configured = true;
-            try {
-                return parse(ctx, get(u));
-            } catch (Throwable th) {
-                // 换下一个镜像；全都失败再把最后一个错误报出去
-                if (u.equals(urls[urls.length - 1])) {
-                    return Result.fail(brief(th));
-                }
+    /**
+     * 三个源并行请求，全部回来（或等到 {@link #TOTAL_WAIT_MS}）后取版本号最大的那份。
+     *
+     * 并行是为了不让一个挂掉的源拖住整次检查：以前串行时，raw 被劫持到 127.0.0.1
+     * 要白等一次连接，后面两个才开始；现在最慢的那个决定耗时，通常 0.3 秒内出结果。
+     */
+    private static Result fetch(final Context ctx) {
+        final java.util.List<String> urls = new java.util.ArrayList<String>();
+        for (String u : URLS) {
+            if (!u.contains("CHANGE_ME")) {
+                urls.add(u);
             }
         }
-        return Result.fail(configured ? "网络不可用" : "未配置更新地址");
+        if (urls.isEmpty()) {
+            return Result.fail("未配置更新地址");
+        }
+
+        final java.util.List<Result> wins = new java.util.ArrayList<Result>();
+        final java.util.List<String> errors = new java.util.ArrayList<String>();
+        final Object lock = new Object();
+        Thread[] threads = new Thread[urls.size()];
+        for (int i = 0; i < threads.length; i++) {
+            final String url = urls.get(i);
+            threads[i] = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Result r = parse(ctx, get(url));
+                        synchronized (lock) {
+                            wins.add(r);
+                        }
+                    } catch (Throwable th) {
+                        synchronized (lock) {
+                            errors.add(brief(th));
+                        }
+                    }
+                }
+            }, "AppJumpUpdateFetch");
+            // 界面随时可能被销毁，别让请求线程拖住进程
+            threads[i].setDaemon(true);
+            threads[i].start();
+        }
+
+        long deadline = System.currentTimeMillis() + TOTAL_WAIT_MS;
+        for (Thread t : threads) {
+            long left = deadline - System.currentTimeMillis();
+            if (left <= 0) {
+                break;
+            }
+            try {
+                t.join(left);
+            } catch (InterruptedException unused) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+
+        synchronized (lock) {
+            Result best = pickBest(wins);
+            if (best != null) {
+                return best;
+            }
+            // 一个都没解析成功：把第一个错报出去，够用户判断是断网还是被拦
+            return Result.fail(errors.isEmpty() ? "清单里没有版本号" : "所有更新源都失败 · " + errors.get(0));
+        }
+    }
+
+    /**
+     * 从成功解析的结果里挑 versionCode 最大的那份。
+     *
+     * 单独抽出来是为了能在 JVM 里直接测：这条选择逻辑一旦退回「谁先回来听谁的」，
+     * 旧镜像就会把新版本盖住，而这种 bug 在真机上很难复现。
+     *
+     * @return 没有任何有效清单时返回 null（versionCode 为 0 视为无效，可能拿到的是错误页）
+     */
+    static Result pickBest(java.util.List<Result> wins) {
+        Result best = null;
+        for (Result r : wins) {
+            if (r == null || r.latestCode <= 0) {
+                continue;
+            }
+            if (best == null || r.latestCode > best.latestCode) {
+                best = r;
+            }
+        }
+        return best;
     }
 
     private static String get(String url) throws Exception {

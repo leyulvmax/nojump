@@ -32,9 +32,19 @@ public final class AppBrandWatch {
      */
     private static final long ALLOW_WINDOW_MS = 8000L;
 
+    /**
+     * 增强模式下「同一个小程序打开」的去重窗口。
+     *
+     * 微信起容器时偶尔会连发两次 AppBrandUI 启动（容器已存在时先 bringToFront、
+     * 再补一次真正的 start），照直问就是两个框。四秒之内只问一次，第二个按
+     * 「还在等用户决定」挡掉；用户点允许后重放的是第一条，小程序照常打开。
+     */
+    private static final long INNER_ASK_WINDOW_MS = 4000L;
+
     private static volatile long ts;
     private static volatile String pkg;
     private static volatile long askTs;
+    private static volatile long innerTs;
     private static volatile long allowTs;
     private static volatile String allowPkg;
 
@@ -71,6 +81,24 @@ public final class AppBrandWatch {
         return at > 0 && now() - at <= win;
     }
 
+    /**
+     * 增强模式下给「微信自己点小程序」弹过一次框。
+     *
+     * 和 {@link #noteAsk()} 分开记：那一个的含义是「有外部应用想进来」，会被
+     * 「等用户决定」那条逻辑拿去挡内层请求。微信内部这一跳没有外部发起方，
+     * 只能记在单独的槽里，否则下一次正常的小程序唤起会被误判成「外部正在问」。
+     */
+    public static void noteInnerAsk() {
+        innerTs = now();
+    }
+
+    /** 增强模式下刚问过同一次小程序打开（窗口内不重复弹框） */
+    public static boolean innerAskedRecently(long ms) {
+        long at = innerTs;
+        long win = ms > 0 ? ms : INNER_ASK_WINDOW_MS;
+        return at > 0 && now() - at <= win;
+    }
+
     /** 用户刚点了「允许」：重放之前打点，让后续同一链路的内部跳直接放行 */
     public static void noteAllow(String caller) {
         allowTs = now();
@@ -91,6 +119,7 @@ public final class AppBrandWatch {
         ts = 0L;
         pkg = null;
         askTs = 0L;
+        innerTs = 0L;
         allowTs = 0L;
         allowPkg = null;
     }

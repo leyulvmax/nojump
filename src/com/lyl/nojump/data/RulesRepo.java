@@ -291,6 +291,19 @@ public final class RulesRepo {
         send(context, intentOp);
     }
 
+    /** 只改「增强模式：应用自己另开窗口也问」，其它 flag 保持不动 */
+    public static void setEnhance(Context context, boolean z) {
+        Rules rulesLoad = load(context);
+        rulesLoad.enhance = z;
+        saveMirror(context, rulesLoad);
+        Intent intentOp = op(K.OP_SET_FLAGS, context);
+        intentOp.putExtra(K.EXTRA_OP_ENABLED, rulesLoad.enabled);
+        intentOp.putExtra(K.EXTRA_OP_LOGONLY, rulesLoad.logOnly);
+        intentOp.putExtra(K.EXTRA_OP_KEEP_LOG, rulesLoad.keepLog);
+        intentOp.putExtra(K.EXTRA_OP_ENHANCE, z);
+        send(context, intentOp);
+    }
+
     /** 清空诊断事件（系统侧删文件 + 归零计数） */
     public static void clearDiag(Context context) {
         try {
@@ -365,14 +378,14 @@ public final class RulesRepo {
     }
 
     /**
-     * 读最近记录。
+     * 取最近记录，按栏分开。
      *
-     * @param systemBucket false = 普通跳转（默认那一栏），true = 系统应用被自动放行的
-     *                     那批（system-app / system-app-uri / system-app-content）。
-     *                     两栏分开取，是因为后者数量大、且大多数时候用户不看，但一旦
-     *                     某个广告落在商店、权限框这类系统应用上，他得能翻到并据此建规则。
+     * @param bucket 0 = 其他应用（跨应用跳转）、1 = 系统应用自动放行、2 = 同应用内部。
+     *               分栏是因为后两类的量都比跨应用大得多、大多时候用户不看，但一旦
+     *               某个广告落在商店、权限框这类系统应用上，或者落在应用自己的页面里，
+     *               他得能翻到并据此建规则 —— 混在一栏里会把真正要看的淹没。
      */
-    public static List<String[]> tailLog(Context context, int i, boolean systemBucket) {
+    public static List<String[]> tailLog(Context context, int i, int bucket) {
         ArrayList arrayList = new ArrayList();
         String string = null;
         try {
@@ -420,11 +433,13 @@ public final class RulesRepo {
                     if (parsed[1] == null || parsed[1].length() == 0) {
                         continue;
                     }
-                    // 「系统应用自动放行」的那批现在照常落盘，但只进第二栏：
-                    // 混在默认栏里会把真正被拦的跳转顶下去，而它本身恰恰是用户想加规则
-                    // 的线索（广告落到商店、权限框，走的都是这条放行）。
+                    // 三栏各归各位。来源和目标相同的先归「同应用」（第三栏），
+                    // 剩下的再按「系统应用自动放行」分第二栏 / 第一栏。
+                    // 这样第一栏仍然是「真正跨应用、会弹框或被拦」的那些，不被淹掉。
+                    boolean isSameApp = parsed[1].equals(parsed[2]);
                     boolean isSystemApp = parsed[5] != null && parsed[5].startsWith("system-app");
-                    if (isSystemApp != systemBucket) {
+                    int rowBucket = isSameApp ? 2 : (isSystemApp ? 1 : 0);
+                    if (rowBucket != bucket) {
                         continue;
                     }
                     arrayList.add(parsed);

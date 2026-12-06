@@ -1,7 +1,7 @@
 {
-  "versionCode": 10810,
-  "versionName": "1.8.10",
+  "versionCode": 10901,
+  "versionName": "1.9.1",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.10/nojump-1.8.10.apk",
-  "note": "一次唤起只问一次了：拦下后微信重放的那一跳直接按上一次的结论处理，不用再拒第二次。保存规则也不会把你顶到「跳转拦截」页，存完就退回原来那个应用。小程序页面级规则第一次存下就覆盖冷启动、微信在后台、分身重发三条路。"
+  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.9.1/nojump-1.9.1.apk",
+  "note": "最近记录多了一栏「同应用」：应用自己内部另开的窗口、点开的广告页都会记下来，点一条就能只拦那一个页面，不影响它平时翻页。广告页识别默认生效，认不出的新窗口才按增强模式问。检查更新改成三个源并行取最高版本，不会再被同步落后的镜像盖住。"
 }

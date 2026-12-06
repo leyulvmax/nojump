@@ -139,10 +139,14 @@ public final class RuleOps {
             if (intent.hasExtra(K.EXTRA_OP_APPBRAND)) {
                 rulesLoadFresh.askAppBrand = intent.getBooleanExtra(K.EXTRA_OP_APPBRAND, true);
             }
+            if (intent.hasExtra(K.EXTRA_OP_ENHANCE)) {
+                rulesLoadFresh.enhance = intent.getBooleanExtra(K.EXTRA_OP_ENHANCE, false);
+            }
             Diag.log("op: set_flags enabled=" + rulesLoadFresh.enabled + " logOnly=" + rulesLoadFresh.logOnly
                     + " keepLog=" + rulesLoadFresh.keepLog + " sys=" + rulesLoadFresh.allowSystemApps
                     + " pay=" + rulesLoadFresh.allowPayment + " wakepath=" + rulesLoadFresh.bypassWakepath
-                    + " diag=" + rulesLoadFresh.diag + " appbrand=" + rulesLoadFresh.askAppBrand);
+                    + " diag=" + rulesLoadFresh.diag + " appbrand=" + rulesLoadFresh.askAppBrand
+                    + " enhance=" + rulesLoadFresh.enhance);
             write(rulesLoadFresh);
         } catch (Throwable th) {
             Diag.log("RuleOps 异常: " + th);

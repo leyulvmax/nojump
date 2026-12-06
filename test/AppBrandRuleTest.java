@@ -108,6 +108,76 @@ public final class AppBrandRuleTest {
         Rules.collapseAppBrandRules(list2);
         check(list2.size() == 3, "migration keeps different src/allow, size=" + list2.size());
 
+        // ---- 增强模式：应用在自己内部另开一个窗口 ----
+
+        // 只有「另开任务 / 另建文档 / 清任务」才算额外窗口；普通翻页不算
+        check(!Engine.isExtraWindow(0), "plain start is not an extra window");
+        check(!Engine.isExtraWindow(0x20000000), "SINGLE_TOP alone is not an extra window");
+        check(!Engine.isExtraWindow(0x04000000 | 0x00200000), "CLEAR_TOP|SINGLE_TOP is not an extra window");
+        check(Engine.isExtraWindow(0x10000000), "NEW_TASK is an extra window");
+        check(Engine.isExtraWindow(0x08000000), "MULTIPLE_TASK is an extra window");
+        check(Engine.isExtraWindow(0x00080000), "NEW_DOCUMENT is an extra window");
+        check(Engine.isExtraWindow(0x00008000), "CLEAR_TASK is an extra window");
+        check(Engine.isExtraWindow(0x10000000 | 0x00000004), "NEW_TASK with extras still counts");
+
+        // findInnerRule：只认「自己 → 自己」且两个包名都写实
+        Rules inner = new Rules();
+        inner.rules.add(new Rules.Rule("com.kugou.android", "com.kugou.android", "*", "com.kugou.android.AdActivity", false));
+        eqStr(inner.findInnerRule("com.kugou.android", "com.kugou.android.AdActivity", null), "rule:block",
+                "inner rule hits same page");
+        check(inner.findInnerRule("com.kugou.android", "com.kugou.android.MainActivity", null) == null,
+                "inner rule leaves other pages alone");
+        check(inner.findInnerRule("com.kugou.android", null, null) == null,
+                "inner rule needs a page to match");
+
+        // 一条 src=* 的粗规则不能把应用内部跳全拦了（否则应用点哪都没反应）
+        Rules coarse = new Rules();
+        coarse.rules.add(new Rules.Rule("*", "com.kugou.android", "*", "*", false));
+        check(coarse.findInnerRule("com.kugou.android", "com.kugou.android.AdActivity", null) == null,
+                "wildcard src rule does not hit inner window");
+        eqStr(coarse.findRule("com.kugou.android", "com.kugou.android", "*"), "rule:block",
+                "wildcard src rule still hits normal lookup");
+
+        // hasInnerRule：先做一次纯内存判断，没有「自己 → 自己」的规则就不去查 PMS
+        check(inner.hasInnerRule("com.kugou.android"), "hasInnerRule sees same-app rule");
+        check(!inner.hasInnerRule("com.other.app"), "hasInnerRule ignores other apps");
+        check(!coarse.hasInnerRule("com.kugou.android"), "wildcard src is not an inner rule");
+
+        // 包级「自己 → 自己」的规则是允许的：它只影响这一个应用的内部跳
+        Rules innerAll = new Rules();
+        innerAll.rules.add(new Rules.Rule("com.kugou.android", "com.kugou.android", "*", "*", false));
+        check(innerAll.hasInnerRule("com.kugou.android"), "hasInnerRule sees package-level inner rule");
+        eqStr(innerAll.findInnerRule("com.kugou.android", "com.kugou.android.AnyActivity", null), "rule:block",
+                "inner package rule hits");
+        check(innerAll.findInnerRule("com.other.app", "com.other.app.AnyActivity", null) == null,
+                "inner package rule is scoped to its own app");
+
+        // 增强模式默认关：这条路噪声大，必须是用户自己打开的
+        check(!Rules.defaults().enhance, "enhance off by default");
+
+        // 广告 SDK 展示页：注册在宿主包里、同任务启动，只能靠类名认
+        check(Engine.isAdActivity("com.coolapk.market.com.bytedance.sdk.openadsdk.core.component.reward.activity.TTFullScreenVideoActivity"),
+                "pangle reward page is ad page");
+        check(Engine.isAdActivity("com.kuaishou.nebula.com.kwad.components.ad.fullscreen.KsFullScreenVideoActivity"),
+                "kwad fullscreen page is ad page");
+        check(Engine.isAdActivity("com.tencent.mm.com.qq.e.ads.ADActivity"), "gdt ad page is ad page");
+        check(!Engine.isAdActivity("com.coolapk.market.view.feed.FeedDetailActivityV8"),
+                "normal feed page is not ad page");
+        check(!Engine.isAdActivity(null), "null class is not ad page");
+        // 国内渠道与聚合：这些 SDK 的展示页同样注册在宿主包里
+        check(Engine.isAdActivity("com.example.app.com.bytedance.msdk.adapter.gromore.GMRewardActivity"),
+                "gromore page is ad page");
+        check(Engine.isAdActivity("com.example.app.com.anythink.core.activity.ATActivity"),
+                "topon page is ad page");
+        check(Engine.isAdActivity("com.example.app.com.huawei.hms.ads.ui.activity.RewardActivity"),
+                "huawei ads page is ad page");
+        check(Engine.isAdActivity("com.example.app.com.opos.mobad.activity.webview.WebViewActivity"),
+                "oppo ad page is ad page");
+        check(Engine.isAdActivity("com.example.app.com.vivo.mobilead.interstitial.InterstitialActivity"),
+                "vivo ad page is ad page");
+        check(Engine.isAdActivity("com.example.app.com.tradplusad.interstitial.InterstitialAdActivity"),
+                "tradplus page is ad page");
+
         System.out.println("ALL PASS (" + pass + " checks)");
     }
 }

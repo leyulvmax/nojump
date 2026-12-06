@@ -169,7 +169,16 @@ public final class Engine {
         // 所以判据落在内容上：weixin://dl/business 协议 + appbrand 代理页，见 isAppBrandIntent。
         //
         // 必须放在 same-app 之前：这些请求的调用方和目标都是 com.tencent.mm，放后面永远走不到。
-        if (isAppBrandIntent(intent, packageName, rules.wxPkg)) {
+        //
+        // 增强模式（enhance）：微信自己点小程序也走这条分支。
+        // 那种跳转不带 weixin://dl/business，落点也不是 ProxyUI 而是容器页 AppBrandUI00/01，
+        // 所以 isAppBrandIntent 认不出来，默认走下面的 same-app 直接放行。
+        // 「最近有外部应用想进来」的窗口里不算 —— 那是外部唤起链路的中间跳，
+        // 已经由外层那一跳问过了，再问就是「又得拒两次」。
+        boolean isInner = rules.enhance && rules.askAppBrand
+                && packageName.equals(str) && AppBrandWatch.recent() == null
+                && isAppBrandContainer(intent);
+        if (isInner || isAppBrandIntent(intent, packageName, rules.wxPkg)) {
             String strProxyAct = activityOfResolved(intent);
             String strHost = hostOf(intent);
             // 走到这里已经确认是小程序链路（带 weixin://dl/business，或直接落在代理页）。
@@ -233,6 +242,17 @@ public final class Engine {
                     && AppBrandWatch.askedRecently(0L)) {
                 return Decision.block("appbrand-dedup", packageName, strHost, strKeyAct);
             }
+            // 增强模式：微信自己点小程序。这里没有外部发起方，不能存成规则 ——
+            // 「微信 → 微信 小程序」这条一旦存下来，外部 App 唤起小程序时也会命中
+            // （查规则时会退到 caller 自己那一侧），等于把广告唤起一起放掉了。
+            // 所以只做一次性询问，确认页那边也不会显示「记住选择」。
+            if (isInner) {
+                if (AppBrandWatch.innerAskedRecently(0L)) {
+                    return Decision.block("appbrand-dedup", packageName, strHost, strKeyAct);
+                }
+                AppBrandWatch.noteInnerAsk();
+                return Decision.ask("appbrand-inner", packageName, null, strKeyAct);
+            }
             if (rules.askAppBrand) {
                 AppBrandWatch.noteAsk();
                 return Decision.ask("appbrand-external", packageName, null, strKeyAct);
@@ -241,25 +261,77 @@ public final class Engine {
         }
         if (packageName.equals(str)) {
             // 外部 App 刚把「打开小程序」的指令塞给微信，那一跳已经弹框了。此刻微信会用
-            // SAW 权限从后台把自己拽到前台（LauncherUI），调用方和目标都是 com.tencent.mm。
-            // 用户还没做决定，微信不该先闪出来 —— 直接挡掉，等用户点「允许」再走重放。
+            // SAW 权限从后台把自己拽到前台（LauncherUI / 小程序容器），调用方和目标都是
+            // com.tencent.mm。用户还没做决定，微信不该先闪出来 —— 直接挡掉，等点「允许」再重放。
+            //
+            // 两个条件都必须带：
+            //   1) recent()：窗口里确实有一次「要唤起小程序」的外部请求（StarterHook 只对
+            //      带 weixin://dl/business、中转页或 appbrand 页面的请求打点，桌面启动微信
+            //      不会再打点 —— 以前打点，导致从桌面点微信后 10 秒内自己开小程序被静默挡掉）；
+            //   2) askedRecently()：那一跳真的弹了框、还在等用户决定。只看 recent 的话，
+            //      用户已经拒绝 / 框已超时之后，微信自己开小程序还会被无声拦截。
             //
             // 用户点「允许」时重放的是通道 A 的原始请求，那条的 caller 是外部应用，
             // 不会进这个分支；重放前 AppBrandWatch 会被清空，所以微信随后的正常启动不受影响。
-            if (AppBrandWatch.recent() != null && isWechatLauncher(intent)) {
-                return Decision.block("appbrand-wakeup", packageName, null);
-            }
-            // 更狠的一条：微信收到外部指令后，除了把主界面拽起来，还可能直接起小程序容器
-            // （AppBrandUI00/01）。这一步同样是「微信 → 微信」，走 same-app 就放掉了，
-            // 用户看到的就是「确认框闪一下就进了小程序」。所以判定窗口内连容器一起挡。
             //
             // WXBizEntryActivity 也要一起挡：它是外部指令进来后的中转页，实测里
             // 「波点 → LauncherUI」被规则挡掉之后，紧接着就是「微信 → WXBizEntryActivity」
             // 走 same-app 放行 —— 这一跳会把微信的任务整体提到前台，用户先看到一下白屏，
             // 80ms 后我们的确认框才盖上来。挡掉它，微信在用户做决定之前一个窗口都不会露。
-            if (AppBrandWatch.recent() != null
+            if (AppBrandWatch.recent() != null && AppBrandWatch.askedRecently(0L)
                     && (isWechatLauncher(intent) || isAppBrandContainer(intent) || isWechatBizEntry(intent))) {
                 return Decision.block("appbrand-wakeup", packageName, null);
+            }
+            // 应用在自己内部再起一个页面/窗口。
+            //
+            // 默认放行同包启动是因为「用户自己在应用里点下一页」，但广告全屏页、浮层页、
+            // 小程序容器走的也是同一条路 —— 它们不改包名，只是另开一个窗口盖上来，
+            // 从系统角度看和翻页没有区别。所以分两档认：
+            //
+            // 第一档（默认开，不需要增强模式）：认得出是广告 SDK 的展示页。
+            // 激励视频 / 插屏这类页面常常就在宿主任务里直接 startActivity，一个标志都不带
+            // （实测酷安点广告，弹框的同时穿山甲的 TTFullScreenVideoActivity 已经起来了），
+            // 只能靠页面类名认，见 isAdActivity。判据只匹配各 SDK 自己的包名，
+            // 不猜「类名带 ad/reward」，所以正常业务页不会被误判。这是拦截效果最实在的一档，
+            // 默认就生效。
+            //
+            // 第二档（增强模式）：认不出广告特征，但这次启动确实另起了一个窗口。
+            // 判据落在 Intent 标志上：NEW_TASK、MULTIPLE_TASK、NEW_DOCUMENT、CLEAR_TASK
+            // 任一命中，也就是最近任务里会多出一张自己的卡片。普通翻页不带这些标志，
+            // 所以不受影响。这一档噪声比第一档大（有些应用每个详情页都是新任务），
+            // 因此留给用户自己决定开不开。
+            //
+            // 规则只认「自己 → 自己」且来源写实的那些（见 Rules.findInnerRule）。
+            // 一条 src=* 的粗规则（比如整包拦某个应用）不能拿来做这件事，否则
+            // 打开该应用点任何一下都会被拦，应用等于废了。
+            String strInnerAct = activityOfResolved(intent);
+            String strInnerHost = hostOf(intent);
+            // 先让用户自己给这个应用存过的「同应用」规则说话。
+            // 记录页的「同应用」栏里点一条、选「只拦这个页面」存出来的就是
+            // src = dst = 应用 的规则；这类规则既不参与跨应用判定，也不该被下面的
+            // 「是否广告页」决定要不要看 —— 否则用户存了规则却一点效果都没有。
+            if (rules.hasInnerRule(packageName)) {
+                String strInnerRule = rules.findInnerRule(packageName, strInnerAct, strInnerHost);
+                if (strInnerRule != null) {
+                    if ("rule:block".equals(strInnerRule)) {
+                        return Decision.block("inner-rule-block", packageName, strInnerHost, strInnerAct);
+                    }
+                    return Decision.allow("inner-rule-allow", packageName, strInnerHost, strInnerAct);
+                }
+            }
+            boolean zAdPage = isAdActivity(strInnerAct);
+            boolean zNewWindow = !zAdPage && rules.enhance && isExtraWindow(intent.getFlags());
+            if (zAdPage || zNewWindow) {
+                // 用户刚点了「允许」，我们正在重放原始请求 —— 不再问第二遍。
+                // 不加这一条，点一次「允许」会被自己的重放再拦一次，来回无限。
+                if (Flow.isHot(str, packageName)) {
+                    return Decision.allow("inner-flow", packageName, null, strInnerAct);
+                }
+                if (rules.logOnly) {
+                    return Decision.allow(zAdPage ? "logonly:ad-activity" : "logonly:inner-window",
+                            packageName, null, strInnerAct);
+                }
+                return Decision.ask(zAdPage ? "ad-activity" : "inner-window", packageName, null, strInnerAct);
             }
             return Decision.allow("same-app", packageName, null);
         }
@@ -591,6 +663,125 @@ public final class Engine {
         } catch (Throwable unused) {
             return false;
         }
+    }
+
+    /**
+     * 这一次「外部应用 → 微信」到底是不是在唤起小程序。
+     *
+     * 用来决定要不要在 {@link AppBrandWatch} 里记「发起来源」。桌面启动微信、
+     * 分享到微信、微信登录授权，调用方和目标同样是「某应用 → com.tencent.mm」，
+     * 但它们跟小程序无关；以前不区分地记下来，于是从桌面点开微信之后十秒内，
+     * 微信自己起小程序容器会被当成「外部唤起的中间跳」直接挡掉 —— 用户看到的
+     * 就是「没点拦截，小程序却打不开」。
+     *
+     * 判据与 {@link #isAppBrandIntent} 同源：官方小程序协议、中转页、appbrand 容器/代理页。
+     */
+    public static boolean looksLikeAppBrandLaunch(Intent intent) {
+        try {
+            if (intent == null) {
+                return false;
+            }
+            ComponentName component = intent.getComponent();
+            String className = component == null ? null : component.getClassName();
+            if (className != null) {
+                if (className.contains(".plugin.appbrand.")) {
+                    return true;
+                }
+                if (className.equals("com.tencent.mm.plugin.base.stub.WXBizEntryActivity")
+                        || className.equals("com.tencent.mm.plugin.base.stub.WXCustomSchemeEntryActivity")) {
+                    return true;
+                }
+            }
+            return isMiniProgramUri(intent.getData());
+        } catch (Throwable unused) {
+            return false;
+        }
+    }
+
+    /**
+     * 广告 SDK 的展示页。
+     *
+     * 激励视频、插屏、全屏广告这些页面往往就注册在宿主应用自己的包里（穿山甲是
+     * {@code com.bytedance.sdk.openadsdk.core.component.reward.activity.TTFullScreenVideoActivity}），
+     * 启动时跟普通翻页一样：同一个包、同一个任务、Intent 上不带任何标志。
+     * 只看「另开窗口」的标志会把它当成翻页放过去 —— 用户点了广告，弹框还在，
+     * 广告页已经盖满屏幕了。
+     *
+     * 只认各广告 SDK 的包名特征，不去猜「类名里带 ad/reward」：后者误伤面太大，
+     * 正常业务页面叫 AdvertisementDetailActivity 的也不少。
+     */
+    private static final String[] AD_PAGE_MARKS = {
+            // ---- 国内：头部媒体与聚合 ----
+            "com.bytedance.sdk.openadsdk",   // 穿山甲 / Pangle
+            "com.bytedance.sdk.pangle",      // Pangle 独立包
+            "com.bytedance.msdk",            // GroMore（穿山甲聚合）
+            "com.qq.e.",                     // 广点通 / 优量汇
+            "com.tencent.gdt",
+            "com.kwad.",                     // 快手
+            "com.baidu.mobads",
+            "com.sigmob.",                   // Sigmob
+            "com.anythink",                  // TopOn 聚合
+            "com.tradplusad",                // TradPlus 聚合
+            "com.mbridge.",                  // Mintegral
+            "com.mintegral.",
+            "com.huawei.hms.ads",            // 华为 Ads
+            "com.huawei.openalliance.ad",
+            "com.opos.mobad",                // OPPO 广告联盟
+            "com.vivo.mobilead",             // vivo 广告
+            "com.xiaomi.ad",                 // 小米 MiAd
+            "com.taobao.munion",             // 阿里妈妈
+            // ---- 海外 ----
+            "com.applovin.",
+            "com.unity3d.services.ads",
+            "com.unity3d.ads",
+            "com.google.android.gms.ads",    // AdMob
+            "com.facebook.ads",
+            "com.ironsource.",
+            "com.vungle.",
+            "com.chartboost.",
+            "com.inmobi.",
+            "com.tapjoy.",
+            "com.adcolony.",
+            "com.startapp.",
+            "com.mopub.",
+            "com.pangle.",
+            "com.yandex.mobile.ads",
+            "com.amazon.device.ads",
+            "com.smaato.",
+            "com.fyber.",
+            "com.ogury.",
+            "com.criteo.",
+            "com.pubmatic.",
+            "com.liftoff.",
+            "com.digitalturbine."
+    };
+
+    static boolean isAdActivity(String className) {
+        if (className == null || className.length() == 0) {
+            return false;
+        }
+        String str = className.toLowerCase();
+        for (String mark : AD_PAGE_MARKS) {
+            if (str.contains(mark)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 这次启动会不会「另起一个窗口」。
+     *
+     * 只看标志位，不看页面：应用内部的普通翻页（startActivity 到自己的下一个页面）不带
+     * 任何一组标志，落在同一个任务、同一个窗口里往前推；而另开任务 / 另建文档 / 清空任务
+     * 再启动，系统必须给它一个新的任务或新的窗口 —— 全屏广告、浮层页、小程序容器、
+     * 「在浏览器里打开」都是这么起来的。
+     *
+     * 纯整数判据，方便在 JVM 单测里跑（Intent 在本地跑不了）。
+     */
+    static boolean isExtraWindow(int flags) {
+        // NEW_TASK 0x10000000 | MULTIPLE_TASK 0x08000000 | NEW_DOCUMENT 0x00080000 | CLEAR_TASK 0x00008000
+        return (flags & (0x10000000 | 0x08000000 | 0x00080000 | 0x00008000)) != 0;
     }
 
     /** 微信主界面。外部唤起小程序的第二跳就是它 */

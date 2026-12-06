@@ -56,6 +56,22 @@ public class Rules {
      * 关掉等于允许「点一个广告就直接进小程序」。
      */
     public boolean askAppBrand = true;
+    /**
+     * 增强模式：认不出广告特征的「额外窗口」也问。
+     *
+     * 广告 SDK 的展示页（穿山甲激励视频这类）默认就会拦，靠 {@code Engine.isAdActivity}
+     * 按 SDK 包名认，不需要这个开关。但便宜的自研广告、渠道定制页、插件化加载的页面
+     * 类名里不带任何 SDK 特征，认不出来 —— 它们往往就是「在自己的栈上另起一个窗口盖上来」。
+     *
+     * 打开后补这一档：同包启动且带新任务语义时也问一句
+     * （{@code NEW_TASK / MULTIPLE_TASK / NEW_DOCUMENT / CLEAR_TASK}）。这些标志意味着
+     * 会另开一个任务或另建一个文档窗口，也就是最近任务里多出一张卡片，而不是在当前页面上
+     * 往前翻一页。已经认出是广告页的不会再走这一档。
+     *
+     * 代价：应用里凡是从 Service、通知、WebView 用 NEW_TASK 起页面的地方都会问一次，
+     * 所以默认关。
+     */
+    public boolean enhance = false;
     public int wxPayCmd = 5;
     public String wxPkg = "com.tencent.mm";
     public String aliPkg = "com.eg.android.AlipayGphone";
@@ -406,6 +422,7 @@ public class Rules {
             // 用户误关过一次，之后就再也拿不到「哪条规则把人拦了」的现场。
             rulesDefaults.diag = true;
             rulesDefaults.askAppBrand = jSONObject.optBoolean("askAppBrand", true);
+            rulesDefaults.enhance = jSONObject.optBoolean("enhance", false);
             rulesDefaults.wxPayCmd = jSONObject.optInt("wxPayCmd", 5);
             rulesDefaults.wxPkg = jSONObject.optString("wxPkg", "com.tencent.mm");
             rulesDefaults.aliPkg = jSONObject.optString("aliPkg", "com.eg.android.AlipayGphone");
@@ -563,6 +580,66 @@ public class Rules {
         return strWild;
     }
 
+    /**
+     * 这个应用有没有存过「自己 → 自己」的规则。
+     *
+     * 同包启动是最高频的一条路径（应用内每点进一个页面都算），解析目标类名要查一次 PMS。
+     * 先花一次纯内存遍历确认「根本没有这类规则」，没有就完全跳过解析，
+     * 让常规翻页不为这个功能付出任何代价。
+     */
+    public boolean hasInnerRule(String pkg) {
+        if (pkg == null || pkg.isEmpty()) {
+            return false;
+        }
+        for (Rule rule : this.rules) {
+            if (groupEnabled(rule.group) && pkg.equals(rule.src) && pkg.equals(rule.dst)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 「应用在自己内部另起一个窗口」用的规则查询（增强模式）。
+     *
+     * 和普通查询的区别只有一条：来源和目标都必须**精确**是发起应用自己。
+     * 普通查询里 {@code *} 是通配，于是一条「整包拦掉某某应用」的粗规则会连带把这个
+     * 应用的每一次内部启动都拦下来 —— 用户只是想拦住它往外跳，结果应用点哪都没反应。
+     * 这里把通配挡在外面：只有明确写成「A → A」的规则才参与判定。
+     *
+     * @return "rule:allow" / "rule:block" / null
+     */
+    public String findInnerRule(String pkg, String act, String host) {
+        if (pkg == null || pkg.isEmpty()) {
+            return null;
+        }
+        String strAct = canonicalAct(act);
+        String strWild = null;
+        for (Rule rule : this.rules) {
+            if (!groupEnabled(rule.group)) {
+                continue;
+            }
+            // 必须是「自己 → 自己」且两个包名都写实
+            if (!pkg.equals(rule.src) || !pkg.equals(rule.dst) || !Rule.eqHost(rule.host, host)) {
+                continue;
+            }
+            String strDecision = rule.allow ? "rule:allow" : "rule:block";
+            if (rule.isActRule()) {
+                if (strAct == null || !actMatches(canonicalAct(rule.act), strAct)) {
+                    continue;
+                }
+                // 具体页面（全类名 / 小程序那一类通配）先命中先返回
+                if (rule.act.indexOf('*') < 0 || rule.act.startsWith(WX_APPBRAND_PREFIX)) {
+                    return strDecision;
+                }
+            }
+            if (strWild == null) {
+                strWild = strDecision;
+            }
+        }
+        return strWild;
+    }
+
     public String toJson() {
         try {
             JSONObject jSONObject = new JSONObject();
@@ -577,6 +654,7 @@ public class Rules {
             jSONObject.put("bypassWakepath", this.bypassWakepath);
             jSONObject.put("diag", this.diag);
             jSONObject.put("askAppBrand", this.askAppBrand);
+            jSONObject.put("enhance", this.enhance);
             jSONObject.put("wxPayCmd", this.wxPayCmd);
             jSONObject.put("wxPkg", this.wxPkg);
             jSONObject.put("aliPkg", this.aliPkg);

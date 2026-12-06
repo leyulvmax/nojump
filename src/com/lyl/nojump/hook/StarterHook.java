@@ -67,6 +67,11 @@ public final class StarterHook {
         return i == 2 ? "block" : "allow";
     }
 
+    /** 是不是「打开小程序」这一类询问：外部唤起（appbrand-external）与增强模式的内部跳 */
+    private static boolean isAppBrandReason(String str) {
+        return "appbrand-external".equals(str) || "appbrand-inner".equals(str);
+    }
+
     // ---------------------------------------------------------------- 诊断事件
 
     /**
@@ -167,7 +172,7 @@ public final class StarterHook {
         if (reason.startsWith("pay:")) {
             return "payment";
         }
-        if ("flow".equals(reason)) {
+        if ("flow".equals(reason) || "inner-flow".equals(reason)) {
             return "flow";
         }
         if ("target-allowlist".equals(reason)) {
@@ -385,8 +390,22 @@ public final class StarterHook {
      * 本身就没什么信息量的分支。只要有一头是桌面，这条记录对用户就没有意义 ——
      * 它只是「系统把桌面拉到了前台」。
      */
-    private static boolean isShellDecision(String reason, String caller, String target, int uid) {
-        if ("launcher".equals(reason) || "launcher-target".equals(reason)
+    /** 同包记录的去重：同一 (来源, 目标页面) 1.5 秒内只写一条 */
+    private static volatile String lastSameKey;
+    private static volatile long lastSameTs;
+
+    private static boolean samePkgDup(String caller, String act) {
+        String key = caller + "\u0001" + (act == null ? "" : act);
+        long now = System.currentTimeMillis();
+        if (key.equals(lastSameKey) && now - lastSameTs < 1500L) {
+            return true;
+        }
+        lastSameKey = key;
+        lastSameTs = now;
+        return false;
+    }
+
+    private static boolean isShellDecision(String reason, String caller, String target, int uid) {        if ("launcher".equals(reason) || "launcher-target".equals(reason)
                 || "sys-caller".equals(reason) || "sidebar".equals(reason)) {
             return true;
         }
@@ -819,8 +838,13 @@ public final class StarterHook {
         //   通道 B（微信自己的 IPC）：外部 App → 微信进程，再由微信起 AppBrandProcessProxyUI
         // 通道 B 不看通道 A 的判定结果，所以不管这一跳是 ask / allow / block 都要记下来，
         // 等代理页出现时才知道该显示谁的名字。
+        //
+        // 但只有「唤起小程序」的请求才记：桌面启动微信、分享到微信、登录授权同样是
+        // 「某应用 → 微信」，记下来之后十秒内微信自己开小程序会被当成外部唤起的中间跳，
+        // 直接静默挡掉（用户反馈：没点拦截，小程序却打不开）。
         if ("com.tencent.mm".equals(decisionDecide.targetPkg)
-                && !"com.tencent.mm".equals(strCallingPackage)) {
+                && !"com.tencent.mm".equals(strCallingPackage)
+                && Engine.looksLikeAppBrandLaunch(intent)) {
             AppBrandWatch.note(strCallingPackage);
         }
         // 目标页面只解析一次：这条链路上「记录」和「确认框的 EXTRA_ACT」都要它。
@@ -828,16 +852,30 @@ public final class StarterHook {
                 ? Engine.activityOfResolved(intent) : null;
         // 选择器（多候选）不写记录：那一条的目标永远是 intentresolver，对用户没有任何意义。
         // 记录用的几个串只拼一次：这段跑在 ActivityStarter 的 binder 线程上，白拼一次就是白分配一次。
+        //
+        // 「调用方 = 目标」也记：应用在自己内部起一个页面（点进详情页、弹广告页、
+        // 起小程序容器）时来源和目标相同，以前整条不记，于是用户想拦某个内部页面时
+        // 在记录里根本找不到它 —— 列表里只有跨应用的那些。现在这类单独进「同应用」栏。
+        //
+        // 代价是量比跨应用大得多：应用里每翻一屏都可能是一条。所以同一对
+        // (来源, 目标页面) 在 1.5 秒内只记一次；带具体 reason 的那几条
+        // （小程序、广告页、新窗口、内部规则）不受去重影响，它们是用户真正要看的线索。
+        boolean zSamePkg = decisionDecide.targetPkg != null
+                && decisionDecide.targetPkg.equals(strCallingPackage);
+        boolean zSameNamed = "appbrand-external".equals(decisionDecide.reason)
+                || "appbrand-inner".equals(decisionDecide.reason)
+                || "appbrand-rule-block".equals(decisionDecide.reason)
+                || "appbrand-wakeup".equals(decisionDecide.reason)
+                || "ad-activity".equals(decisionDecide.reason)
+                || "inner-window".equals(decisionDecide.reason)
+                || "inner-rule-block".equals(decisionDecide.reason)
+                || "inner-rule-allow".equals(decisionDecide.reason);
         boolean logWanted = decisionDecide.targetPkg != null && !"chooser".equals(decisionDecide.reason)
                 && !"resolver-pick".equals(decisionDecide.reason)
                 && !"delegated".equals(decisionDecide.reason)
                 && !"share".equals(decisionDecide.reason)
-                // 小程序代理页的调用方和目标都是微信，但这一条必须记 —— 用户要能在记录里
-                // 看到「刚才那次是小程序唤起被拦下的」，否则又是一次「明明拦了却没记录」。
-                && (!decisionDecide.targetPkg.equals(strCallingPackage)
-                || "appbrand-external".equals(decisionDecide.reason)
-                || "appbrand-rule-block".equals(decisionDecide.reason)
-                || "appbrand-wakeup".equals(decisionDecide.reason)) && RuleStore.get().keepLog
+                && (!zSamePkg || zSameNamed || !samePkgDup(strCallingPackage, strActResolved))
+                && RuleStore.get().keepLog
                 && !isShellDecision(decisionDecide.reason, strCallingPackage, decisionDecide.targetPkg, iCallingUidOrBinder);
         // 日志里记全类名：界面点一条记录就能直接建「只拦这个页面」的规则
         String strActLog = strActResolved != null ? strActResolved : componentOf(intent);
@@ -940,6 +978,10 @@ public final class StarterHook {
                 strAskCaller = strOrigin;
             }
         }
+        // 增强模式下「微信自己点小程序」：确认页不给「记住选择」。
+        // 这种跳转的来源和目标都是微信，存出来的规则（微信 → 微信 小程序）在外部
+        // 唤起时也会被当成「caller 自己那一侧」命中，等于把广告唤起一起放掉了。
+        boolean zInner = "appbrand-inner".equals(decisionDecide.reason);
         Intent intentBuildConfirm = Router.buildConfirm(strToken, decisionDecide, strAskCaller, decisionDecide.targetPkg, decisionDecide.host, strDataLog, z, iRequestCode);
         if (intentBuildConfirm == null) {
             Diag.log("confirm-null 放行 " + strCallingPackage + " -> " + decisionDecide.targetPkg);
@@ -951,9 +993,13 @@ public final class StarterHook {
             }
             return false;
         }
+        if (zInner) {
+            intentBuildConfirm.putExtra(K.EXTRA_ONESHOT, true);
+        }
         // 小程序唤起的目标包就是微信本身，显示成「微信」等于没说清要发生什么。
         // 写成「微信（小程序）」：既表明还是微信，又点出这次是小程序。
-        if ("appbrand-external".equals(decisionDecide.reason)) {
+        // 增强模式下「微信自己点小程序」同理 —— 目标同样是微信，只有来源不同。
+        if (isAppBrandReason(decisionDecide.reason)) {
             intentBuildConfirm.putExtra(K.EXTRA_TARGET_LABEL, "微信（小程序）");
         }
         // 普通询问也要带上目标页面：用户第一次遇到就能直接选「只对这个页面生效」
