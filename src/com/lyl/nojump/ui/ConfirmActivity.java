@@ -144,6 +144,7 @@ public class ConfirmActivity extends Activity {
         this.scrim.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
+                toastIgnored();
                 doCancel();
             }
         });
@@ -942,6 +943,25 @@ public class ConfirmActivity extends Activity {
     private void discardToken() {
         try {
             TokenRegistry.discard(this.token);
+        } catch (Throwable unused) {
+        }
+    }
+
+    /**
+     * 点空白遮罩关掉时补一句「没打开」。
+     *
+     * 这一条是最容易手滑的出口：弹层是压暗旧界面盖上来的，上面的列表还看得见，
+     * 用户以为还在原来那页，照着刚才图标的位置又点一下 —— 落点正好是卡片上方的
+     * 空白遮罩，等于点了「取消」。以前这里什么都不说，界面退回去之后既没打开目标
+     * 也没有任何提示，用户只会觉得「刚才那次询问根本没弹」。
+     *
+     * 用 Application context 发：Activity 的窗口 200ms 后就退场了，跟着 Activity
+     * 走的 toast 会被一起收掉。
+     */
+    private void toastIgnored() {
+        try {
+            Toast.makeText(getApplicationContext(),
+                    "已忽略，没有打开「" + targetName() + "」", Toast.LENGTH_SHORT).show();
         } catch (Throwable unused) {
         }
     }

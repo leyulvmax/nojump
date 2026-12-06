@@ -756,10 +756,10 @@ public class MainActivity extends Activity {
         linearLayout.addView(linearLayoutCard2);
     }
 
-    /** 功能页：拦截开关 + 名单 + 规则 + 记录 */
+    /** 功能页：拦截与例外开关 + 名单 + 规则 + 记录 */
     private void funcPage() {
         LinearLayout linearLayout = this.pages[TAB_FUNC];
-        header(TAB_FUNC, linearLayout, "功能", "拦截开关、名单、规则和每一次拦截记录。", null);
+        header(TAB_FUNC, linearLayout, "功能", "拦截与例外开关、名单、规则，以及每一次跳转记录。", null);
 
         linearLayout.addView(UiKit.section(this, "拦截"));
         LinearLayout linearLayoutCard = cardBox();
@@ -789,6 +789,48 @@ public class MainActivity extends Activity {
             }
         });
         linearLayout.addView(linearLayoutCard);
+
+        // 「例外」原本在设置页，和「拦截」分在两个标签里，改一个判断要来回切页；
+        // 挪到功能页紧挨着「拦截」，判定相关的开关就都在同一屏了。
+        linearLayout.addView(UiKit.section(this, "例外"));
+        LinearLayout linearLayoutCardEx = cardBox();
+        this.sysAppSwitch = addSwitch(linearLayoutCardEx, Glyph.DEVICE, "系统应用自动放行", "关掉之后，系统应用之间的跳转也要问", this.rules.allowSystemApps, new Toggle.Listener() {
+            @Override
+            public void onChange(boolean z) {
+                MainActivity.this.rules.allowSystemApps = z;
+                RulesRepo.setAllowFlags(MainActivity.this, z, MainActivity.this.rules.allowPayment);
+            }
+        });
+        linearLayoutCardEx.addView(UiKit.divider(this, 18.0f));
+        this.paySwitch = addSwitch(linearLayoutCardEx, Glyph.BOLT, "支付应用免确认", "微信 / 支付宝支付往返直接放行，避免付款被打断", this.rules.allowPayment, new Toggle.Listener() {
+            @Override
+            public void onChange(boolean z) {
+                MainActivity.this.rules.allowPayment = z;
+                RulesRepo.setAllowFlags(MainActivity.this, MainActivity.this.rules.allowSystemApps, z);
+            }
+        });
+        linearLayoutCardEx.addView(UiKit.divider(this, 18.0f));
+        // 微信小程序唤起：外部 App 把指令交给微信后，微信在自己进程里起 AppBrandProcessProxyUI，
+        // 调用方和目标都是 com.tencent.mm，普通跨应用判定完全看不到。这条只能靠组件名认。
+        this.appBrandSwitch = addSwitch(linearLayoutCardEx, Glyph.PAGE, "微信小程序唤起确认", "外部应用想在微信里打开小程序时先问一句；微信内部自己点小程序不受影响", this.rules.askAppBrand, new Toggle.Listener() {
+            @Override
+            public void onChange(boolean z) {
+                MainActivity.this.rules.askAppBrand = z;
+                RulesRepo.setAskAppBrand(MainActivity.this, z);
+            }
+        });
+        linearLayoutCardEx.addView(UiKit.divider(this, 18.0f));
+        // 增强模式：广告 SDK 的展示页（穿山甲、优量汇这类）默认就拦，不依赖这个开关。
+        // 这一项补的是「认不出广告特征」的那些：自研广告页、渠道定制页、插件化加载的页面，
+        // 类名里不带 SDK 包名，只剩「另起一个窗口」这一个通用特征，见 Engine.isExtraWindow。
+        this.enhanceSwitch = addSwitch(linearLayoutCardEx, Glyph.EYE, "增强模式：认不出的新窗口也问", "广告页默认就会拦；这里再补上认不出的——应用在自己里面另起一个窗口时也问一句。从通知、WebView 起页面的地方会多问几次，嫌烦就关掉", this.rules.enhance, new Toggle.Listener() {
+            @Override
+            public void onChange(boolean z) {
+                MainActivity.this.rules.enhance = z;
+                RulesRepo.setEnhance(MainActivity.this, z);
+            }
+        });
+        linearLayout.addView(linearLayoutCardEx);
 
         linearLayout.addView(UiKit.section(this, "名单"));
         LinearLayout linearLayoutCard2 = cardBox();
@@ -841,10 +883,10 @@ public class MainActivity extends Activity {
         linearLayout.addView(linearLayoutColumn2);
     }
 
-    /** 设置页：记录与例外 */
+    /** 设置页：记录哪些内容、排查入口与规则备份 */
     private void settingsPage() {
         LinearLayout linearLayout = this.pages[TAB_SET];
-        header(TAB_SET, linearLayout, "设置", "记录写什么、哪些跳转不必问。", null);
+        header(TAB_SET, linearLayout, "设置", "记录写什么内容、规则怎么备份。", null);
 
         linearLayout.addView(UiKit.section(this, "记录"));
         LinearLayout linearLayoutCard = cardBox();
@@ -881,46 +923,6 @@ public class MainActivity extends Activity {
             }
         });
         linearLayout.addView(linearLayoutCardDiag);
-
-        linearLayout.addView(UiKit.section(this, "例外"));
-        LinearLayout linearLayoutCard2 = cardBox();
-        this.sysAppSwitch = addSwitch(linearLayoutCard2, Glyph.DEVICE, "系统应用自动放行", "关掉之后，系统应用之间的跳转也要问", this.rules.allowSystemApps, new Toggle.Listener() {
-            @Override
-            public void onChange(boolean z) {
-                MainActivity.this.rules.allowSystemApps = z;
-                RulesRepo.setAllowFlags(MainActivity.this, z, MainActivity.this.rules.allowPayment);
-            }
-        });
-        linearLayoutCard2.addView(UiKit.divider(this, 18.0f));
-        this.paySwitch = addSwitch(linearLayoutCard2, Glyph.BOLT, "支付应用免确认", "微信 / 支付宝支付往返直接放行，避免付款被打断", this.rules.allowPayment, new Toggle.Listener() {
-            @Override
-            public void onChange(boolean z) {
-                MainActivity.this.rules.allowPayment = z;
-                RulesRepo.setAllowFlags(MainActivity.this, MainActivity.this.rules.allowSystemApps, z);
-            }
-        });
-        linearLayoutCard2.addView(UiKit.divider(this, 18.0f));
-        // 微信小程序唤起：外部 App 把指令交给微信后，微信在自己进程里起 AppBrandProcessProxyUI，
-        // 调用方和目标都是 com.tencent.mm，普通跨应用判定完全看不到。这条只能靠组件名认。
-        this.appBrandSwitch = addSwitch(linearLayoutCard2, Glyph.PAGE, "微信小程序唤起确认", "外部应用想在微信里打开小程序时先问一句；微信内部自己点小程序不受影响", this.rules.askAppBrand, new Toggle.Listener() {
-            @Override
-            public void onChange(boolean z) {
-                MainActivity.this.rules.askAppBrand = z;
-                RulesRepo.setAskAppBrand(MainActivity.this, z);
-            }
-        });
-        linearLayoutCard2.addView(UiKit.divider(this, 18.0f));
-        // 增强模式：广告 SDK 的展示页（穿山甲、优量汇这类）默认就拦，不依赖这个开关。
-        // 这一项补的是「认不出广告特征」的那些：自研广告页、渠道定制页、插件化加载的页面，
-        // 类名里不带 SDK 包名，只剩「另起一个窗口」这一个通用特征，见 Engine.isExtraWindow。
-        this.enhanceSwitch = addSwitch(linearLayoutCard2, Glyph.EYE, "增强模式：认不出的新窗口也问", "广告页默认就会拦；这里再补上认不出的——应用在自己里面另起一个窗口时也问一句。从通知、WebView 起页面的地方会多问几次，嫌烦就关掉", this.rules.enhance, new Toggle.Listener() {
-            @Override
-            public void onChange(boolean z) {
-                MainActivity.this.rules.enhance = z;
-                RulesRepo.setEnhance(MainActivity.this, z);
-            }
-        });
-        linearLayout.addView(linearLayoutCard2);
 
         linearLayout.addView(UiKit.section(this, "规则备份"));
         LinearLayout linearLayoutCard3 = cardBox();
@@ -2182,7 +2184,7 @@ public class MainActivity extends Activity {
                         ? shortName(str) + "（同应用）"
                         : shortName(str) + "  →  " + shortName(str2),
                 zHasAct ? "目标页面 · " + Rules.shortAct(strAct)
-                        : (zSamePkg ? "这条记录没有具体页面，没法建规则" : "这条记录没有具体页面，只能按整个应用建规则"));
+                        : (zSamePkg ? "这条记录没有具体页面，只能清掉记住的选择" : "这条记录没有具体页面，只能按整个应用建规则"));
 
         if (zHasAct) {
             linearLayoutColumn.addView(optionRow(Glyph.PAGE, "只拦这个页面", Rules.shortAct(strAct), UiKit.DANGER, new Runnable() {
@@ -2221,6 +2223,18 @@ public class MainActivity extends Activity {
                 }
             }));
         }
+        // 「以后询问」放在最后：前四个都是「记住一个选择」，这个是「把记住的清掉」，
+        // 排在会改变行为的那几个后面不容易点错。三栏（其他应用 / 系统应用 / 同应用）
+        // 共用这一个弹层，所以哪一栏点进来都有。
+        linearLayoutColumn.addView(UiKit.divider(this, 14.0f));
+        linearLayoutColumn.addView(optionRow(Glyph.REFRESH, "以后询问", zHasAct
+                ? "清掉这个页面记住的选择，下次重新问你"
+                : "清掉这个应用记住的选择，下次重新问你", UiKit.ACCENT, new Runnable() {
+            @Override
+            public void run() {
+                forgetRules(str, str2, zHasAct ? strAct : null);
+            }
+        }));
         sheet.content(linearLayoutColumn);
         sheet.buttons("取消", null, null, null);
         sheet.show();
@@ -2240,6 +2254,15 @@ public class MainActivity extends Activity {
             }
         });
         return linearLayoutRow;
+    }
+
+    private void forgetRules(String str, String str2, String str3) {
+        int iForgetRules = RulesRepo.forgetRules(this, str, str2, str3);
+        this.rules = RulesRepo.load(this);
+        refresh();
+        toast(iForgetRules > 0
+                ? "已清掉 " + iForgetRules + " 条规则，下次会重新问你"
+                : "这里本来就没有规则，下次照样会问你");
     }
 
     private void applyRule(String str, String str2, String str3, boolean z) {
@@ -2616,6 +2639,8 @@ public class MainActivity extends Activity {
             this.extrasSwitch.setChecked(this.rules.logExtras, false);
             this.sysAppSwitch.setChecked(this.rules.allowSystemApps, false);
             this.paySwitch.setChecked(this.rules.allowPayment, false);
+            // askAppBrand 以前漏了同步：导入规则后这行的开合状态会和实际值不一致
+            this.appBrandSwitch.setChecked(this.rules.askAppBrand, false);
             if (this.enhanceSwitch != null) {
                 this.enhanceSwitch.setChecked(this.rules.enhance, false);
             }

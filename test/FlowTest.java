@@ -3,12 +3,18 @@ import com.lyl.nojump.core.Flow;
 public class FlowTest {
     private static int fail = 0;
 
-    private static void eq(boolean z, boolean z2, String str) {
-        if (z != z2) {
+    private static void eq(boolean z, boolean z2, String str) {        if (z != z2) {
             fail++;
             System.out.println("FAIL " + str + " 期望=" + z2 + " 实际=" + z);
         } else {
             System.out.println("ok   " + str);
+        }
+    }
+
+    private static void sleep(long j) {
+        try {
+            Thread.sleep(j);
+        } catch (InterruptedException unused) {
         }
     }
 
@@ -34,6 +40,12 @@ public class FlowTest {
         Flow.mark("com.a", "com.b");
         eq(Flow.isHot("com.c", "com.d"), false, "不相干的组合不受影响");
         eq(Flow.isHot("com.a", "com.b"), true, "第二条链路自身生效");
+
+        // 「放行之后退回来又点一次」：两三秒的事，必须重新问，不能吃旧账
+        Flow.mark("com.x", "com.y");
+        sleep(1300);
+        eq(Flow.isHot("com.x", "com.y"), false, "超过 1.2 秒的同方向重来要重新问");
+        eq(Flow.isHot("com.y", "com.x"), true, "回程（授权回传）仍在 15 秒窗口内放行");
 
         // 空值不应炸
         eq(Flow.isHot(null, qq), false, "src 为 null");

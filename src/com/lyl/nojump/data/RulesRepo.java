@@ -106,8 +106,35 @@ public final class RulesRepo {
         send(context, intentOp);
     }
 
-    public static Rules load(Context context) {
-        String local = readLocal(context);
+    /**
+     * 「以后询问」：把这一对应用上会命中这次跳转的规则全撤掉，下次回到询问。
+     *
+     * 为什么不只删本页那条：规则匹配还有「整个应用」（act = "*"）这一层，
+     * 只清页面规则的话，剩下的整应用规则照样替用户做决定，点完还是不问。
+     * 只认 src + dst 完全相同的规则，不动白名单 / 黑名单。
+     *
+     * @param str3 页面（全类名）；为 null 或空时只清「整个应用」那一层
+     * @return 实际删掉的条数
+     */
+    public static int forgetRules(Context context, String str, String str2, String str3) {
+        Rules rulesLoad = load(context);
+        List<Rules.Rule> list = new ArrayList<>();
+        for (Rules.Rule rule : rulesLoad.rules) {
+            if (!rule.src.equals(str) || !rule.dst.equals(str2)) {
+                continue;
+            }
+            String str4 = rule.act == null ? "*" : rule.act;
+            if ("*".equals(str4) || (str3 != null && str3.equals(str4))) {
+                list.add(rule);
+            }
+        }
+        for (Rules.Rule rule : list) {
+            delRule(context, rule);
+        }
+        return list.size();
+    }
+
+    public static Rules load(Context context) {        String local = readLocal(context);
         if (local == null || !local.startsWith("{")) {
             local = prefs(context).getString(KEY_JSON, null);
         }

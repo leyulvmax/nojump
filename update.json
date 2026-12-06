@@ -1,7 +1,7 @@
 {
-  "versionCode": 10901,
-  "versionName": "1.9.1",
+  "versionCode": 10902,
+  "versionName": "1.9.2",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v1.9.1/nojump-1.9.1.apk",
-  "note": "最近记录多了一栏「同应用」：应用自己内部另开的窗口、点开的广告页都会记下来，点一条就能只拦那一个页面，不影响它平时翻页。广告页识别默认生效，认不出的新窗口才按增强模式问。检查更新改成三个源并行取最高版本，不会再被同步落后的镜像盖住。"
+  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v1.9.2/nojump-1.9.2.apk",
+  "note": "记录里多一项「以后询问」：选错了不用去规则页翻，点一下就把之前替你记住的选择清掉，下次重新问你，其他应用、系统应用、同应用三栏都有。点空白处取消弹层会提示「已忽略，没有打开 XX」，不再悄无声息。修掉放行后两三秒内再点同一入口被当成重复请求直接跳走的问题（合并窗口 5 秒收到 1.2 秒）。「例外」四个开关从设置页搬到功能页，和「拦截」放在一起。"
 }

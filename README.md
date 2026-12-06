@@ -14,7 +14,8 @@
 
 | 版本 | 说明 | 下载 |
 |---|---|---|
-| **v1.9.1** | 最新版 · 应用内部的跳转也能看、能只拦那一页 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [Gitee 直链](https://gitee.com/leyulvmax/appjump/raw/v1.9.1/nojump-1.9.1.apk) |
+| **v1.9.2** | 最新版 · 记录里能「以后询问」，判定开关搬到功能页 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [Gitee 直链](https://gitee.com/leyulvmax/appjump/raw/v1.9.2/nojump-1.9.2.apk) |
+| v1.9.1 | 应用内部的跳转也能看、能只拦那一页 | [nojump-1.9.1.apk](https://gitee.com/leyulvmax/appjump/raw/v1.9.1/nojump-1.9.1.apk) |
 | v1.8.10 | 拦一次就记住，不再要求连拒两次 | [nojump-1.8.10.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.10/nojump-1.8.10.apk) |
 | v1.8.9 | 小程序规则所有入口都生效、点规则看详情 | [nojump-1.8.9.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.9/nojump-1.8.9.apk) |
 | v1.8.8 | 小程序不再闪白、不必拒绝两次 | [nojump-1.8.8.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.8/nojump-1.8.8.apk) |
@@ -98,6 +99,16 @@
 ---
 
 ## 更新说明
+
+### v1.9.2
+
+这一版不新增判定能力，只把「问了之后怎么收尾」理清楚：选错了能收回，弹层关了不会悄无声息，刚放行完又点一次不会当成没事放过。
+
+- **记录里多一项「以后询问」**：以前点开一条记录只有「只拦这个页面 / 只放行这个页面 / 拦整个应用 / 放整个应用」，选错了就只能去规则页翻出那条删掉。现在多了这项：把它替你记住的选择清掉，下次再遇到重新问你。清的是「来源 + 目标」相同、页面命中本页或 `*` 的规则，黑白名单不动。其他应用、系统应用、同应用三栏都有，因为它就是同一个弹层。
+- **点空白处取消会说话了**：弹层外面那圈压暗的空白，点一下等于取消 —— 本来是对的，但它关得太安静。手指刚点完图标、界面上还看得见原来那个列表，很容易再点一下（正好落在空白上），框当场消失、目标也没打开，看起来就像「没弹过、或者自动放行了」。现在关之前先提示一句「已忽略，没有打开「XX」」，用 application context 发，框退场了提示还在。
+- **放行之后两三秒内重来，不会再被吞**：以前确认放行会开一个 5 秒的同方向窗口，本意是覆盖「一次点击被系统拆成好几次 start」（重试、resolve 完再启动，都是几百毫秒的事）。5 秒太长，你退回来再点一次也被算进这个窗口，于是不弹框直接跳。现在窗口收到 1.2 秒，真正的拆分重复仍在这个区间内，人手重来一定超出；反方向的回程窗口（授权完目标应用把结果送回来源应用，15 秒）没动，链路完整性靠它。
+- **「例外」四个开关搬到功能页**：系统应用自动放行、支付往返免确认、微信小程序唤起确认、增强模式，原来埋在设置页里，调一次判定要来回切页。现在放在功能页「拦截」卡片下面单独一节，设置页只剩记录 / 排查 / 规则备份。
+- 顺手修一个显示 bug：导入规则后「微信小程序唤起确认」那个开关的显示状态没跟着刷新（`refresh()` 里漏了这一行），实际值是对的，只是看着不对。
 
 ### v1.9.1
 
@@ -236,7 +247,7 @@
 build.sh          javac → d8 → 重组 apk（改包名/版本号/图标/权限）→ zipalign → apksigner
 patch_manifest.py 直接改二进制 AXML：字符串池替换、加 uses-permission、改 versionCode
 patch_icon.py     改 res/r2.xml 的矢量路径与配色
-src/              43 个 Java 文件，约 14500 行
+src/              43 个 Java 文件，约 14550 行
 libs/xp.jar       Xposed API 桩，仅编译期使用（Apache-2.0，来自 LSPosed）
 ```
 
@@ -265,7 +276,7 @@ bash build.sh
 
 ```bash
 git checkout master && git pull
-git tag -a v1.9.1 -m "v1.9.1"
+git tag -a v1.9.2 -m "v1.9.2"
 git push origin master --tags
 git push github master:main --tags
 ```
@@ -278,10 +289,10 @@ git push github master:main --tags
 
 ```json
 {
-  "versionCode": 10901,
-  "versionName": "1.9.1",
+  "versionCode": 10902,
+  "versionName": "1.9.2",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v1.9.1/nojump-1.9.1.apk",
+  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v1.9.2/nojump-1.9.2.apk",
   "note": "本次改了什么"
 }
 ```
@@ -300,7 +311,7 @@ https://gitee.com/leyulvmax/appjump/raw/master/update.json
 
 `versionCode` 比当前安装的大才会提示更新。`urlAlt` 是备用下载地址（APK 直链），弹窗里会多出一行「GitHub 打不开？走备用下载页」。
 
-备用直链走 Gitee 并**钉在 tag 上**（`raw/v1.9.1/`）而不是 `master`：tag 是不可变的，指哪打哪，也不会因为主干换包而指到别处。jsDelivr（`@v1.9.1`）留作海外网络备用 —— 它和 GitHub 一样在国内常被 reset，实测在目标机器上直接连不上，所以不再当主兜底。
+备用直链走 Gitee 并**钉在 tag 上**（`raw/v1.9.2/`）而不是 `master`：tag 是不可变的，指哪打哪，也不会因为主干换包而指到别处。jsDelivr（`@v1.9.2`）留作海外网络备用 —— 它和 GitHub 一样在国内常被 reset，实测在目标机器上直接连不上，所以不再当主兜底。
 
 ---
 
