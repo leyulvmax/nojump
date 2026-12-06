@@ -14,7 +14,8 @@
 
 | 版本 | 说明 | 下载 |
 |---|---|---|
-| **v1.9.4** | 最新版 · 新增「全部询问」，什么跳转都问一句，用来快速写规则 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [Gitee 直链](https://gitee.com/leyulvmax/appjump/raw/v1.9.4/nojump-1.9.4.apk) |
+| **v1.9.7** | 最新版 · 修「放行一次后几秒内一直在放行」，豁免改成启动成功才记 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [Gitee 直链](https://gitee.com/leyulvmax/appjump/raw/v1.9.7/nojump-1.9.7.apk) |
+| v1.9.4 | 新增「全部询问」，什么跳转都问一句，用来快速写规则 | [nojump-1.9.4.apk](https://gitee.com/leyulvmax/appjump/raw/v1.9.4/nojump-1.9.4.apk) |
 | v1.9.3 | 负一屏 / 小部件 / 通知的询问不再静默失败，新增运行状态与规则检查 | [nojump-1.9.3.apk](https://gitee.com/leyulvmax/appjump/raw/v1.9.3/nojump-1.9.3.apk) |
 | v1.9.2 | 记录里能「以后询问」，判定开关搬到功能页 | [nojump-1.9.2.apk](https://gitee.com/leyulvmax/appjump/raw/v1.9.2/nojump-1.9.2.apk) |
 | v1.9.1 | 应用内部的跳转也能看、能只拦那一页 | [nojump-1.9.1.apk](https://gitee.com/leyulvmax/appjump/raw/v1.9.1/nojump-1.9.1.apk) |
@@ -102,6 +103,17 @@
 ---
 
 ## 更新说明
+
+### v1.9.7
+
+这一版修的是「放行一次，后面几秒就一直在放行」，另外把询问与放行时的线程状态改成一次启动一份，不再互相串。1.9.5 / 1.9.6 是这一轮的内部号，没单独发，一起收在这里。
+
+- **同应用跳转不会再被 15 秒回程窗口带过去**：记豁免时用的键是「来源 → 目标」，同一个应用自己跳自己时，正向和反向算出来是同一串，于是 1.2 秒的同方向窗口被 15 秒的回程窗口顶掉 —— 点一次「允许」，接下来十几秒里同应用怎么跳都不再问。现在同应用只认 1.2 秒；跨应用的回程 15 秒原样保留（授权完，目标应用要把结果送回来源应用，链路完整性靠它）。两个窗口的时长一个都没改，改的是判定它们各自适用谁。
+- **豁免只在启动真的成功后才记**：以前「允许」一按下去就记，被系统挡掉的那次也照样留下窗口，等于白放行一回。现在等 `execute` 返回、确认这次启动成立（0 / 1 / 2 / 3 四个成功码）才记；抛异常、拿不到返回码、被拦（4 起）一律不记。被挡下的那次不会再让下一次静默通过。
+- **每一次启动的状态各归各的**：重放标记、改道标记、待建立的豁免记录、临时换的线程身份，原来是四个各自独立的线程本地变量，并且一律「进门前清空」。同一次 `execute` 里再嵌一次启动（系统自己重试、resolve 完再起，都算）时，内层会把外层的标记抹掉，外层回来就认不出自己刚才在重放 —— 该建立的豁免丢了，用户被多问一次（方向是保守的，不会多放）。现在四样收进 `HookFrames`，一次 `execute` 一帧：入栈保存外层、出栈恢复外层，内层读不到外层的。
+- **伪造的线程身份一定会还回去**：`asSystem()` 与「按原始身份重放」的归还动作，从 `after` 开头挪进了 `finally`。以前 `after` 里自己的诊断代码一抛异常，伪造的 binder 身份就留在那个被复用的线程上，后面同一线程上的请求会顶着错误身份跑。
+- **诊断能看出是哪一类命中**：豁免命中时原因写成 `flow:forward`（同方向，一次点击被系统拆成几次）/ `flow:back`（回程）/ `flow:same`（同应用），翻日志不用再猜。顺带在「确认页没起来」时补一行 `START=` 诊断。
+- 判定顺序、默认开关、确认页、规则语义都没动。单测从 15 套扩到 16 套，新增 `HookFrameTest` 41 项专测嵌套隔离与身份各自归还；这一版另在 Xiaomi / Android 16 / HyperOS 上跑过一轮真机回归（基础询问、允许、取消、同应用 1.2 秒窗口与窗口外重问、连续操作），结论与未覆盖项都记在仓库的回归报告里。
 
 ### v1.9.4
 
@@ -304,7 +316,7 @@ bash build.sh
 
 ```bash
 git checkout master && git pull
-git tag -a v1.9.4 -m "v1.9.4"
+git tag -a v1.9.7 -m "v1.9.7"
 git push origin master --tags
 git push github master:main --tags
 ```
@@ -317,10 +329,10 @@ git push github master:main --tags
 
 ```json
 {
-  "versionCode": 10904,
-  "versionName": "1.9.4",
+  "versionCode": 10907,
+  "versionName": "1.9.7",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v1.9.4/nojump-1.9.4.apk",
+  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v1.9.7/nojump-1.9.7.apk",
   "note": "本次改了什么"
 }
 ```
@@ -339,7 +351,7 @@ https://gitee.com/leyulvmax/appjump/raw/master/update.json
 
 `versionCode` 比当前安装的大才会提示更新。`urlAlt` 是备用下载地址（APK 直链），弹窗里会多出一行「GitHub 打不开？走备用下载页」。
 
-备用直链走 Gitee 并**钉在 tag 上**（`raw/v1.9.4/`）而不是 `master`：tag 是不可变的，指哪打哪，也不会因为主干换包而指到别处。jsDelivr（`@v1.9.4`）留作海外网络备用 —— 它和 GitHub 一样在国内常被 reset，实测在目标机器上直接连不上，所以不再当主兜底。
+备用直链走 Gitee 并**钉在 tag 上**（`raw/v1.9.7/`）而不是 `master`：tag 是不可变的，指哪打哪，也不会因为主干换包而指到别处。jsDelivr（`@v1.9.7`）留作海外网络备用 —— 它和 GitHub 一样在国内常被 reset，实测在目标机器上直接连不上，所以不再当主兜底。
 
 ---
 

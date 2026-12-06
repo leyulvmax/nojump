@@ -88,6 +88,7 @@ EngineFlowTest
 com.lyl.nojump.core.FaultTest
 com.lyl.nojump.core.HealthTest
 com.lyl.nojump.core.HookCompatTest
+HookFrameTest
 FlowTest
 ImportTest
 ReqCopyTest

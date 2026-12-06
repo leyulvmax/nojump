@@ -12,6 +12,7 @@ import com.lyl.nojump.core.Engine;
 import com.lyl.nojump.core.Fault;
 import com.lyl.nojump.core.Flow;
 import com.lyl.nojump.core.Health;
+import com.lyl.nojump.core.HookFrames;
 import com.lyl.nojump.core.HookStatus;
 import com.lyl.nojump.core.K;
 import com.lyl.nojump.core.LogSink;
@@ -24,7 +25,6 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import java.lang.reflect.Method;
-import java.util.ArrayDeque;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /* JADX INFO: loaded from: classes.dex */
@@ -38,30 +38,19 @@ public final class StarterHook {
     private static final String EXTRA_WK_CALLEE = "CalleePkgName";
     private static final AtomicInteger HITS = new AtomicInteger();
     private static volatile boolean installed = false;
-    /** 本次调用是不是「用户点打开」后的重放，用来只给重放打失败日志 */
-    private static final ThreadLocal<Boolean> REPLAYING = new ThreadLocal<Boolean>();
-    /**
-     * 本次调用是不是「我们把 intent 换成了确认页」的改道。
+    /*
+     * 本层状态 —— 重放标记、改道标记、待建立的 Flow 记录、临时的线程身份 —— 统一放在
+     * com.lyl.nojump.core.HookFrames 的栈帧里，一次 execute 一帧。
      *
-     * 和 REPLAYING 分开是因为两者时机不同：重放是我们自己发起的 bridge 启动，
-     * 改道则是用户的每一次询问。Android 16 起系统的 Intent 重定向加固会在
-     * executeRequest 里校验「intent 的创建者令牌」和请求里记的 intentCreatorUid
-     * 是否对得上 —— 改道必然对不上（我们把 intent 整个换掉了），于是这次启动
-     * 被判成重定向、直接中止：记录里有「询问」，屏幕上什么都不会出现。
-     * 经由 PendingIntent 发出的启动（负一屏卡片、小部件、通知）都带令牌，
-     * 所以只有这类跳转会撞上；普通应用直接 startActivity 的询问没事。
+     * 以前这里是四个各自独立的 ThreadLocal：REPLAYING、REDIRECTING、PENDING_FLOW
+     * 加一个只存身份的 ArrayDeque<long[]>。它们各清各的，可一旦发生嵌套 execute
+     * （同线程上外层重放里又走进一层启动），before 一进门就把外层的两个标记抹掉，
+     * pendingFlow 又是单值 —— 内层 after 会把外层那一份取走，外层 after 再也看不到
+     * 「我刚才在重放」。一次本该建立的豁免就这样丢了：用户多被问一次（方向保守，
+     * 不会多放），但确实是错的。
+     *
+     * 现在入栈保存外层、出栈恢复外层，四样东西同属一帧，内层读不到外层的。
      */
-    private static final ThreadLocal<Boolean> REDIRECTING = new ThreadLocal<Boolean>();
-    /**
-     * 每层 execute() 一个栈帧，存进来的原始线程身份（0 表示这层没动过）。
-     * 重放时要把线程身份临时换成原始调用方，出栈时必须还原，否则这个 binder 线程会带着错的身份继续服务别的调用。
-     */
-    private static final ThreadLocal<ArrayDeque<long[]>> IDENT = new ThreadLocal<ArrayDeque<long[]>>() {
-        @Override // java.lang.ThreadLocal
-        protected ArrayDeque<long[]> initialValue() {
-            return new ArrayDeque<>();
-        }
-    };
 
     private StarterHook() {
     }
@@ -277,8 +266,8 @@ public final class StarterHook {
             }
             java.util.Set<XC_MethodHook.Unhook> unhooks = XposedBridge.hookAllMethods(clsFindClass, str, new XC_MethodHook() { // from class: com.lyl.nojump.hook.StarterHook.1
                 protected void beforeHookedMethod(XC_MethodHook.MethodHookParam methodHookParam) {
-                    REPLAYING.remove();
-                    REDIRECTING.remove();
+                    // 入栈 = 建立本层状态。外层的重放/改道标记留在外层帧里，本层从「什么都没发生」开始。
+                    // 以前这里只是把两个标记 remove 掉，等于**丢掉**外层的状态，出栈时也无从恢复。
                     StarterHook.pushFrame();
                     try {
                         if (StarterHook.onStartRequest(methodHookParam.thisObject, methodHookParam.args)) {
@@ -306,12 +295,22 @@ public final class StarterHook {
                 }
 
                 protected void afterHookedMethod(XC_MethodHook.MethodHookParam methodHookParam) {
-                    boolean zReplaying = Boolean.TRUE.equals(REPLAYING.get());
-                    boolean zRedirecting = Boolean.TRUE.equals(REDIRECTING.get());
-                    REPLAYING.remove();
-                    REDIRECTING.remove();
-                    // 先还原线程身份：不管上面成功还是抛异常，这一层用过的身份都要退回去
-                    StarterHook.popFrame();
+                    // 本层状态在出栈前从**自己这一帧**读：不读线程投影，也不许读别人的帧。
+                    // 放在 try/finally 里是因为下面的诊断本身也可能抛异常，身份必须还原。
+                    boolean zReplaying;
+                    boolean zRedirecting;
+                    String[] pendingFlow;
+                    try {
+                        HookFrames.Frame frame = HookFrames.peek();
+                        zReplaying = frame != null && frame.replaying;
+                        zRedirecting = frame != null && frame.redirecting;
+                        // 读的同时清空本层，一次 execute 只能消费一次
+                        pendingFlow = HookFrames.pending();
+                    } finally {
+                        // 先还原线程身份：不管上面成功还是抛异常，这一层用过的身份都要退回去。
+                        // popFrame 同时把外层的重放/改道标记写回线程 —— 外层 after 才看得到自己的状态。
+                        StarterHook.popFrame();
+                    }
                     // 只关心「用户点打开之后」那一次重放：它失败时用户只会看到
                     // 目标应用没起来，没有任何提示，必须记下来才查得动。
                     if (zReplaying) {
@@ -343,6 +342,14 @@ public final class StarterHook {
                                     }
                                 }
                             }
+                        }
+                        // 只有这次启动真的成立，才把「用户批准过这一对」记下来。
+                        // 被系统挡掉（START>=4）、抛异常、拿不到返回码，一律不记 ——
+                        // 否则一次没成功的启动也会换来后续一段时间的静默放行。
+                        // 一次 execute 只会走到这里一次，不会重复 mark。
+                        if (pendingFlow != null) {
+                            Flow.markIfStarted(pendingFlow[0], pendingFlow[1],
+                                    methodHookParam.getThrowable(), methodHookParam.getResult());
                         }
                     }
                     // 改道这一跳（弹确认页）的结果。以前这里什么都不看，于是「记录里写了询问、
@@ -394,7 +401,7 @@ public final class StarterHook {
                     protected void beforeHookedMethod(XC_MethodHook.MethodHookParam methodHookParam) {
                         // 重放和改道都是「我们自己把 intent 换掉了」，系统这两条路上都会判重定向：
                         // 重放是用户点过打开的那一次，改道是确认页本身这一跳，都得放过去。
-                        if (!Boolean.TRUE.equals(REPLAYING.get()) && !Boolean.TRUE.equals(REDIRECTING.get())) {
+                        if (!HookFrames.isReplaying() && !HookFrames.isRedirecting()) {
                             return;
                         }
                         // 按真实返回类型给值：boolean 给 false（不中止），void 给 null，避免拆箱 NPE
@@ -475,18 +482,30 @@ public final class StarterHook {
         return component != null && K.OWN.equals(component.getPackageName());
     }
 
+    /**
+     * 进一层 execute：压帧。
+     *
+     * <p>帧里同时装着本层的身份、重放/改道标记和待建立的 Flow 记录，所以「入栈」
+     * 就是「本层从干净状态开始」，「出栈」就是「把外层的状态还回去」。
+     */
     private static void pushFrame() {
         try {
-            IDENT.get().push(new long[1]);
+            HookFrames.push();
         } catch (Throwable unused) {
         }
     }
 
+    /**
+     * 出一层 execute：弹帧、还原线程身份、恢复外层标记。
+     *
+     * <p>必须在 after 的 finally 里调用 —— 诊断代码自己抛异常时，身份也不能留在
+     * 伪造的那一个上，否则这个复用的 binder 线程会带着错身份去服务别的调用。
+     */
     private static void popFrame() {
         try {
-            long[] lArrPoll = IDENT.get().poll();
-            if (lArrPoll != null && lArrPoll[0] != 0) {
-                Binder.restoreCallingIdentity(lArrPoll[0]);
+            HookFrames.Frame frame = HookFrames.poll();
+            if (frame != null && frame.identity != 0) {
+                Binder.restoreCallingIdentity(frame.identity);
             }
         } catch (Throwable unused) {
         }
@@ -508,11 +527,11 @@ public final class StarterHook {
         }
         int iCallingPid = Req.callingPid(objRequest);
         try {
-            long[] lArrPeek = IDENT.get().peek();
-            if (lArrPeek == null) {
+            HookFrames.Frame frame = HookFrames.peek();
+            if (frame == null) {
                 return;
             }
-            lArrPeek[0] = Binder.clearCallingIdentity();
+            frame.identity = Binder.clearCallingIdentity();
             Binder.restoreCallingIdentity((((long) iCallingUid) << 32) | (((long) iCallingPid) & 4294967295L));
             Diag.once("按原始身份重放 uid=" + iCallingUid + " pid=" + iCallingPid);
         } catch (Throwable th) {
@@ -530,11 +549,11 @@ public final class StarterHook {
      */
     private static void asSystem() {
         try {
-            long[] lArrPeek = IDENT.get().peek();
-            if (lArrPeek == null) {
+            HookFrames.Frame frame = HookFrames.peek();
+            if (frame == null) {
                 return;
             }
-            lArrPeek[0] = Binder.clearCallingIdentity();
+            frame.identity = Binder.clearCallingIdentity();
             Binder.restoreCallingIdentity(1000L << 32);
         } catch (Throwable th) {
             LogSink.error("StarterHook.asSystem", th);
@@ -625,7 +644,9 @@ public final class StarterHook {
             // 都会让目标应用被启动好几遍。
             TokenRegistry.Entry entry = TokenRegistry.consume(intent.getStringExtra(K.EXTRA_TOKEN));
             if (entry != null) {
-                REPLAYING.set(Boolean.TRUE);
+                // 标记落在**本层帧**上：这个 binder 线程如果正被外层 execute 使用（嵌套），
+                // 外层帧里的重放标记不会被这里覆盖，出栈时会各自恢复。
+                HookFrames.setReplaying(true);
                 if (dg) {
                     DiagBus.Ev e = ev("replay_start", "act");
                     e.caller = entry.callerPkg;
@@ -638,7 +659,10 @@ public final class StarterHook {
                 }
                 // 用户已经对这一对应用投过票：接下来同一条链上的每一跳（QQ 自己再拉授权页、
                 // 授权完再反向回游戏）都不再询问，也就不会被我们改写，结果链路完好。
-                Flow.mark(entry.callerPkg, entry.targetPkg);
+                // 记录不在这一步建立 —— execute 还没返回，得等 after 确认启动成立，
+                // 否则被系统挡掉的那次也会留下豁免窗口。这里只放「待建立」的一对包名，
+                // 而且只放进本层帧：内层 execute 读不到，也就抢不走外层的这一份。
+                HookFrames.setPending(entry.callerPkg, entry.targetPkg);
                 // 用户已经投过票了，这次外部指令的后续不必再挡：微信可以正常起了。
                 boolean zTargetWx = entry.targetPkg != null && entry.targetPkg.equals("com.tencent.mm");
                 AppBrandWatch.clear();
@@ -1064,7 +1088,8 @@ public final class StarterHook {
             // 重放路径早就处理过同一件事（replayIntent + clearIntentCreator），这里补上。
             Req.clearIntentCreator(objRequest);
             // 同一次 execute 里把加固的执法点按掉；作用域只有这一跳，别的应用照旧受保护。
-            REDIRECTING.set(Boolean.TRUE);
+            // 标记写在本层帧上，同时投影到线程 —— 执法点是同一个 execute 内部调的，读线程即可。
+            HookFrames.setRedirecting(true);
             // 这里**不再**把调用者改写成 uid 1000 / "android"。
             // 改写之后 uid 和包名就对不上了：MIUI 的 ActivityStarterImpl.isAllowedStartActivity
             // 在 executeRequest 里拿这两个值做 AppOps 校验，直接

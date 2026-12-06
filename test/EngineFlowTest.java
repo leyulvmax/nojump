@@ -252,7 +252,7 @@ public final class EngineFlowTest {
         com.lyl.nojump.core.Flow.clearForTest();
         com.lyl.nojump.core.Flow.mark("com.a", "com.b");
         expect("全部询问：刚批准的那一跳不重复问", jumpTo("com.b"), "com.a", hot,
-                Decision.ALLOW, "flow");
+                Decision.ALLOW, "flow:forward");
         com.lyl.nojump.core.Flow.clearForTest();
 
         // 仅记录优先：只记录的模式下不弹框，否则「只记录」名不副实
@@ -294,10 +294,29 @@ public final class EngineFlowTest {
      * 超过重复窗口（1.2 秒）就该重新问 —— 这是 1.9.2 修的那个「2~3 秒后不弹框直接跳」。
      */
     private static void flowReuse() {
+        // 同方向：用户刚批准的就是 a→b，同一条再出现一次
         com.lyl.nojump.core.Flow.clearForTest();
         com.lyl.nojump.core.Flow.mark("com.a", "com.b");
         expect("刚放行过的同一跳放行", jumpTo("com.b"), "com.a", new Rules(),
-                Decision.ALLOW, "flow");
+                Decision.ALLOW, "flow:forward");
+
+        // 反方向：批准的是 b→a，现在是 a→b 回来送结果
+        com.lyl.nojump.core.Flow.clearForTest();
+        com.lyl.nojump.core.Flow.mark("com.b", "com.a");
+        expect("授权完的回程放行", jumpTo("com.b"), "com.a", new Rules(),
+                Decision.ALLOW, "flow:back");
+
+        // 同应用：来源就是目标，只有 1.2 秒那一档，5 秒不许再沾光
+        com.lyl.nojump.core.Flow.clearForTest();
+        com.lyl.nojump.core.Flow.mark("com.a", "com.a");
+        expect("同应用刚批准的那一跳",
+                jumpTo("com.a", "com.bytedance.sdk.openadsdk.TTFullScreenVideoActivity"),
+                "com.a", new Rules(), Decision.ALLOW, "flow:same");
+
+        // 什么都没批准过：必须还是原判定，不能被 Flow 改写成放行
+        com.lyl.nojump.core.Flow.clearForTest();
+        expect("没有豁免记录时按原判定", jumpTo("com.b"), "com.a", new Rules(),
+                Decision.ASK, "cross-app");
 
         com.lyl.nojump.core.Flow.clearForTest();
         com.lyl.nojump.core.Flow.mark("com.a", "com.b");

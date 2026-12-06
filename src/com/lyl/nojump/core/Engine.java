@@ -173,8 +173,11 @@ public final class Engine {
             }
             // 用户刚点过「允许」：同一次点击被系统拆成几次 start、或者我们自己在重放，
             // 都属于同一个决定，不能再弹第二个框。
-            if (Flow.isHot(strCaller, strTarget)) {
-                return decision;
+            int flowDir = Flow.hit(strCaller, strTarget);
+            if (flowDir != Flow.MISS) {
+                // 结论没变：还是放行。变的只是 reason —— 以前这里原样返回上层判定，
+                // 诊断里永远写着 same-app / system-app，看不出这一跳其实是被豁免掉的。
+                return Decision.allow(flowReason(flowDir), strTarget, decision.host, decision.act);
             }
             String strAct = decision.act != null ? decision.act : activityOf(intent);
             String strHost = decision.host != null ? decision.host : hostOf(intent);
@@ -425,8 +428,9 @@ public final class Engine {
             if (zAdPage || zNewWindow) {
                 // 用户刚点了「允许」，我们正在重放原始请求 —— 不再问第二遍。
                 // 不加这一条，点一次「允许」会被自己的重放再拦一次，来回无限。
-                if (Flow.isHot(str, packageName)) {
-                    return Decision.allow("inner-flow", packageName, null, strInnerAct);
+                int flowDir = Flow.hit(str, packageName);
+                if (flowDir != Flow.MISS) {
+                    return Decision.allow(flowReason(flowDir), packageName, null, strInnerAct);
                 }
                 if (rules.logOnly) {
                     return Decision.allow(zAdPage ? "logonly:ad-activity" : "logonly:inner-window",
@@ -598,13 +602,31 @@ public final class Engine {
 
     private static Decision askOrFlow(String str, String str2, String str3, String str4) {
         try {
-            if (Flow.isHot(str4, str2)) {
-                return Decision.allow("flow", str2, str3);
+            int flowDir = Flow.hit(str4, str2);
+            if (flowDir != Flow.MISS) {
+                return Decision.allow(flowReason(flowDir), str2, str3);
             }
         } catch (Throwable th) {
             Fault.note(Fault.AUX, "flow", th);
         }
         return Decision.ask(str, str2, str3);
+    }
+
+    /**
+     * Flow 命中的诊断标签。
+     *
+     * 方向一律由 {@link Flow#hit} 给出，不在这里靠包名猜：同应用时来源和目标同名，
+     * 光看两个字符串分不出前向还是后向，那正是上次把 1.2 秒错判成 15 秒的原因。
+     */
+    private static String flowReason(int i) {
+        switch (i) {
+            case Flow.BACK:
+                return "flow:back";
+            case Flow.SAME:
+                return "flow:same";
+            default:
+                return "flow:forward";
+        }
     }
 
     public static String describeExtras(Intent intent) {
