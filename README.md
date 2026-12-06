@@ -14,7 +14,7 @@
 
 | 版本 | 说明 | 下载 |
 |---|---|---|
-| **v1.9.1** | 最新版 · 应用内部的跳转也能看、能只拦那一页 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [jsDelivr 直链](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.9.1/nojump-1.9.1.apk) |
+| **v1.9.1** | 最新版 · 应用内部的跳转也能看、能只拦那一页 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [Gitee 直链](https://gitee.com/leyulvmax/appjump/raw/v1.9.1/nojump-1.9.1.apk) |
 | v1.8.10 | 拦一次就记住，不再要求连拒两次 | [nojump-1.8.10.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.10/nojump-1.8.10.apk) |
 | v1.8.9 | 小程序规则所有入口都生效、点规则看详情 | [nojump-1.8.9.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.9/nojump-1.8.9.apk) |
 | v1.8.8 | 小程序不再闪白、不必拒绝两次 | [nojump-1.8.8.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.8/nojump-1.8.8.apk) |
@@ -259,7 +259,7 @@ bash build.sh
 5. **确认 GitHub 已经是刚才那次提交**，再建发行版（Releases）：标签填 `v<版本>`、目标分支选 `main`、附件传 `nojump-<版本>.apk`、不勾「预发布」
 6. 发行版建好后不要再往里推功能提交 —— 标签是固定的，之后的提交不会进源码包
 
-> GitHub 是主仓库（发行页、Release 附件、jsDelivr 镜像都跟着它）；Gitee 是镜像，同时挂 `update.json`（国内直连 GitHub 不通时 App 靠它检查更新）。两边都要推，漏了 Gitee 就等于新版发不出去。
+> GitHub 是主仓库（发行页、Release 附件都跟着它）；Gitee 是镜像，同时挂 `update.json` 和备用 APK 直链（国内直连 GitHub 不通时，App 靠它检查更新、靠它下载）。两边都要推，漏了 Gitee 就等于新版发不出去。
 
 标签名不能复用（已发布过会提示「该标签已经存在发行版」），删标签会连带删掉发行版和附件。想更明确地控制标签指向，也可以先打标签再建发行版：
 
@@ -281,7 +281,7 @@ git push github master:main --tags
   "versionCode": 10901,
   "versionName": "1.9.1",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.9.1/nojump-1.9.1.apk",
+  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v1.9.1/nojump-1.9.1.apk",
   "note": "本次改了什么"
 }
 ```
@@ -300,7 +300,7 @@ https://gitee.com/leyulvmax/appjump/raw/master/update.json
 
 `versionCode` 比当前安装的大才会提示更新。`urlAlt` 是备用下载地址（APK 直链），弹窗里会多出一行「GitHub 打不开？走备用下载页」。
 
-备用直链用 jsDelivr 并**钉在 tag 上**（`@v1.9.1`）而不是 `@main`：jsDelivr 对分支有缓存，换版本后可能还发旧包；tag 是不可变的，指哪打哪。
+备用直链走 Gitee 并**钉在 tag 上**（`raw/v1.9.1/`）而不是 `master`：tag 是不可变的，指哪打哪，也不会因为主干换包而指到别处。jsDelivr（`@v1.9.1`）留作海外网络备用 —— 它和 GitHub 一样在国内常被 reset，实测在目标机器上直接连不上，所以不再当主兜底。
 
 ---
 
