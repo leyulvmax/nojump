@@ -79,6 +79,20 @@ public final class RuleStore {
         lastStat = 0L;
     }
 
+    /**
+     * 测试用：直接塞一份规则，后续 {@link #get()} 不再去读文件。
+     *
+     * <p>{@code cachedMtime = 0} 对应「规则文件不存在」时的 mtime，于是 get() 里的
+     * 「文件没变就用缓存」会立刻命中。生产代码不会调用它。
+     */
+    public static void setForTest(Rules rules) {
+        cached = rules;
+        cachedMtime = 0L;
+        lastStat = 0L;
+        disabled = false;
+        lastDisableCheck = 0L;
+    }
+
     public static boolean isDisabled() {
         long jUptimeMillis = SystemClock.uptimeMillis();
         if (jUptimeMillis - lastDisableCheck < DISABLE_CHECK_MS) {

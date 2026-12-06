@@ -407,6 +407,14 @@ public final class Req {
      * 重放时这次 startActivity 是 BridgeActivity 发起的，callingUid 是 AppJump 自己，
      * 系统做 URI 授权检查时就会认为"授权方无权转授"，于是 SecurityException。
      * 这里换回原始应用，权限校验/包可见性都按原应用算。
+     *
+     * uid 和包名必须一起改、且必须改成功 —— 两者对不上时 MIUI 的
+     * ActivityStarterImpl.isAllowedStartActivity 会拿它们做 AppOps 校验，直接
+     * SecurityException、整次启动被取消（logcat 里是「Bad call made by uid 1000.
+     * Package "android" does not belong to uid 10140」，随后确认页永远不出现）。
+     * 而 Android 17 的 Request 上 `callingUid` 可能是 final：反射写会静默失败。
+     * 所以这里写完要读回来看一眼，改不动就保留原包名，绝不留下「uid 是原应用、
+     * 包名却是 android」的半成品。
      */
     public static boolean setCallingUid(Object obj, int i, String str) {
         boolean z = false;
@@ -425,16 +433,19 @@ public final class Req {
             }
         } catch (Throwable unused) {
         }
-        if (str != null) {
+        int nowUid = callingUid(obj);
+        // uid 没改成目标值（字段 final / 写被拒）时，包名保持原样，让 AppOps 校验自洽
+        String pkg = nowUid == i ? str : callingPackage(obj);
+        if (pkg != null) {
             try {
                 Field field3 = fCallingPackage;
                 if (field3 != null) {
-                    field3.set(obj, str);
+                    field3.set(obj, pkg);
                 }
             } catch (Throwable unused) {
             }
         }
-        return z;
+        return z && nowUid == i;
     }
 
     public static Intent intent(Object obj) {

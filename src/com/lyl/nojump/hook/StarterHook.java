@@ -9,7 +9,9 @@ import com.lyl.nojump.core.Decision;
 import com.lyl.nojump.core.Diag;
 import com.lyl.nojump.core.DiagBus;
 import com.lyl.nojump.core.Engine;
+import com.lyl.nojump.core.Fault;
 import com.lyl.nojump.core.Flow;
+import com.lyl.nojump.core.Health;
 import com.lyl.nojump.core.HookStatus;
 import com.lyl.nojump.core.K;
 import com.lyl.nojump.core.LogSink;
@@ -38,6 +40,18 @@ public final class StarterHook {
     private static volatile boolean installed = false;
     /** 本次调用是不是「用户点打开」后的重放，用来只给重放打失败日志 */
     private static final ThreadLocal<Boolean> REPLAYING = new ThreadLocal<Boolean>();
+    /**
+     * 本次调用是不是「我们把 intent 换成了确认页」的改道。
+     *
+     * 和 REPLAYING 分开是因为两者时机不同：重放是我们自己发起的 bridge 启动，
+     * 改道则是用户的每一次询问。Android 16 起系统的 Intent 重定向加固会在
+     * executeRequest 里校验「intent 的创建者令牌」和请求里记的 intentCreatorUid
+     * 是否对得上 —— 改道必然对不上（我们把 intent 整个换掉了），于是这次启动
+     * 被判成重定向、直接中止：记录里有「询问」，屏幕上什么都不会出现。
+     * 经由 PendingIntent 发出的启动（负一屏卡片、小部件、通知）都带令牌，
+     * 所以只有这类跳转会撞上；普通应用直接 startActivity 的询问没事。
+     */
+    private static final ThreadLocal<Boolean> REDIRECTING = new ThreadLocal<Boolean>();
     /**
      * 每层 execute() 一个栈帧，存进来的原始线程身份（0 表示这层没动过）。
      * 重放时要把线程身份临时换成原始调用方，出栈时必须还原，否则这个 binder 线程会带着错的身份继续服务别的调用。
@@ -264,6 +278,7 @@ public final class StarterHook {
             java.util.Set<XC_MethodHook.Unhook> unhooks = XposedBridge.hookAllMethods(clsFindClass, str, new XC_MethodHook() { // from class: com.lyl.nojump.hook.StarterHook.1
                 protected void beforeHookedMethod(XC_MethodHook.MethodHookParam methodHookParam) {
                     REPLAYING.remove();
+                    REDIRECTING.remove();
                     StarterHook.pushFrame();
                     try {
                         if (StarterHook.onStartRequest(methodHookParam.thisObject, methodHookParam.args)) {
@@ -279,6 +294,9 @@ public final class StarterHook {
                         }
                     } catch (Throwable th) {
                         LogSink.error("StarterHook.onStart", th);
+                        // 这一段是「异常 → 原样放行」的兜底，用户只会看到「这次没弹框」。
+                        // 记进 Fault 才能在诊断页里看出是拦截链崩了，不是模块没工作。
+                        Fault.note(Fault.HOOK, "onStart", th);
                         if (DiagBus.enabled()) {
                             DiagBus.Ev e = ev("hook_error", "act");
                             e.err = th.getClass().getSimpleName() + ": " + th.getMessage();
@@ -289,7 +307,9 @@ public final class StarterHook {
 
                 protected void afterHookedMethod(XC_MethodHook.MethodHookParam methodHookParam) {
                     boolean zReplaying = Boolean.TRUE.equals(REPLAYING.get());
+                    boolean zRedirecting = Boolean.TRUE.equals(REDIRECTING.get());
                     REPLAYING.remove();
+                    REDIRECTING.remove();
                     // 先还原线程身份：不管上面成功还是抛异常，这一层用过的身份都要退回去
                     StarterHook.popFrame();
                     // 只关心「用户点打开之后」那一次重放：它失败时用户只会看到
@@ -325,6 +345,20 @@ public final class StarterHook {
                             }
                         }
                     }
+                    // 改道这一跳（弹确认页）的结果。以前这里什么都不看，于是「记录里写了询问、
+                    // 屏幕上没东西」只能靠猜；写一行 START 码，看一眼诊断就知道是系统把这次
+                    // 启动挡了，还是确认页自己没起来。
+                    if (zRedirecting) {
+                        Throwable th = methodHookParam.getThrowable();
+                        Object obj = methodHookParam.getResult();
+                        int code = obj instanceof Integer ? ((Integer) obj).intValue() : -1;
+                        if (th != null) {
+                            Diag.log("确认页没起来: " + th.getClass().getSimpleName() + ": " + th.getMessage());
+                            Fault.note(Fault.HOOK, "confirm-launch", th);
+                        } else if (code != 0) {
+                            Diag.log("确认页没起来 START=" + code);
+                        }
+                    }
                 }
             });
             // 一个都没挂上 = 这次启动链路上没有拦截点，不能报成功
@@ -340,6 +374,7 @@ public final class StarterHook {
             return true;
         } catch (Throwable th) {
             Diag.log("StarterHook.install 异常: " + th);
+            Fault.note(Fault.HOOK, "install", th);
             return false;
         }
     }
@@ -357,7 +392,9 @@ public final class StarterHook {
                 XposedBridge.hookAllMethods(cls, str, new XC_MethodHook() {
                     @Override // de.robv.android.xposed.XC_MethodHook
                     protected void beforeHookedMethod(XC_MethodHook.MethodHookParam methodHookParam) {
-                        if (!Boolean.TRUE.equals(REPLAYING.get())) {
+                        // 重放和改道都是「我们自己把 intent 换掉了」，系统这两条路上都会判重定向：
+                        // 重放是用户点过打开的那一次，改道是确认页本身这一跳，都得放过去。
+                        if (!Boolean.TRUE.equals(REPLAYING.get()) && !Boolean.TRUE.equals(REDIRECTING.get())) {
                             return;
                         }
                         // 按真实返回类型给值：boolean 给 false（不中止），void 给 null，避免拆箱 NPE
@@ -510,6 +547,9 @@ public final class StarterHook {
         // 所以这里的耗时是「点了之后多久才弹」的第一段，值得记下来。
         long tStart = android.os.SystemClock.elapsedRealtime();
         int iIncrementAndGet = HITS.incrementAndGet();
+        // 命中打点：只写几个 volatile，没有 I/O。它的意义是区分「Hook 装上了」
+        // 和「Hook 真的被调用过」—— 装配成功但一次都没命中，说明挂错了位置。
+        Health.markHit(iIncrementAndGet);
         if (iIncrementAndGet <= 30 || iIncrementAndGet % 200 == 0) {
             Diag.log("hit#" + iIncrementAndGet);
         }
@@ -1016,8 +1056,22 @@ public final class StarterHook {
         }
         Req.shapeConfirm(objRequest);
         if (Req.setIntent(objRequest, intentBuildConfirm)) {
-            // 确认页是「系统替用户弹的」，别让澎湃把它当成调用方在启动别的应用
-            Req.setCallingUid(objRequest, 1000, "android");
+            // Android 16 起的 Intent 重定向加固：经由 PendingIntent 发出的启动，intent 上带着
+            // 「创建者令牌」，请求里也记着 intentCreatorUid。我们把 intent 换成自己的确认页之后
+            // 令牌和记录必然对不上，系统会在 executeRequest 里判成重定向、直接中止这次启动 ——
+            // 表现就是记录里有「询问」、屏幕上什么都没有。负一屏点天气、点小部件、点通知都是
+            // 这条路（普通应用直接 startActivity 的询问没令牌，所以一直正常）。
+            // 重放路径早就处理过同一件事（replayIntent + clearIntentCreator），这里补上。
+            Req.clearIntentCreator(objRequest);
+            // 同一次 execute 里把加固的执法点按掉；作用域只有这一跳，别的应用照旧受保护。
+            REDIRECTING.set(Boolean.TRUE);
+            // 这里**不再**把调用者改写成 uid 1000 / "android"。
+            // 改写之后 uid 和包名就对不上了：MIUI 的 ActivityStarterImpl.isAllowedStartActivity
+            // 在 executeRequest 里拿这两个值做 AppOps 校验，直接
+            //   SecurityException: Specified package "android" under uid 10140 but it is not
+            // 然后整次启动被取消（AppOps 那几行 logcat 就是这么来的），确认页永远不会出现。
+            // 身份保持「原应用 uid + 原应用包名」是自洽的，AppOps / 包可见性都按调用方算；
+            // 绕过澎湃的链式启动确认靠下面的 asSystem（只换 binder 身份，不动请求字段）。
             asSystem();
             Diag.log("ask " + strCallingPackage + " -> " + decisionDecide.targetPkg
                     + " flags=0x" + Integer.toHexString(iFlagsLog)

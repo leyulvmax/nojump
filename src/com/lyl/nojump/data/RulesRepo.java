@@ -241,6 +241,15 @@ public final class RulesRepo {
         writeLocal(context, str);
     }
 
+    /**
+     * 只写本机镜像，返回是否真的写成功。
+     *
+     * <p>导入走这一条：写失败必须让界面知道，不能界面说「已导入」、重启后什么都没有。
+     */
+    public static boolean saveSnapshotChecked(Context context, String str) {
+        return writeLocal(context, str);
+    }
+
     private static void send(Context context, Intent intent) {
         try {
             context.startActivity(intent);
@@ -509,12 +518,28 @@ public final class RulesRepo {
         return result;
     }
 
-    private static void writeLocal(Context context, String str) {
+    /**
+     * 写本机镜像（files/rules.json）。
+     *
+     * <p>先写临时文件再 rename：直接覆盖写时，中途失败（磁盘满、进程被杀）会留下半截 JSON，
+     * 下次启动 {@link #load} 读到它不是以 "{" 开头就会回退到默认规则 —— 用户会看到
+     * 「规则全没了」。rename 是原子的，要么旧文件完整，要么新文件完整。
+     *
+     * @return 是否落盘成功（prefs 那一份是兜底，不算失败）
+     */
+    private static boolean writeLocal(Context context, String str) {
         if (str == null || !str.startsWith("{")) {
-            return;
+            return false;
         }
+        boolean ok = false;
         try {
-            FileOutputStream fileOutputStream = new FileOutputStream(new File(context.getFilesDir(), FILE_NAME), false);
+            File dir = context.getFilesDir();
+            if (dir == null || (!dir.exists() && !dir.mkdirs())) {
+                return false;
+            }
+            File target = new File(dir, FILE_NAME);
+            File tmp = new File(dir, FILE_NAME + ".tmp");
+            FileOutputStream fileOutputStream = new FileOutputStream(tmp, false);
             try {
                 fileOutputStream.write(str.getBytes(StandardCharsets.UTF_8));
                 fileOutputStream.flush();
@@ -528,8 +553,23 @@ public final class RulesRepo {
                 }
                 throw th;
             }
+            ok = tmp.renameTo(target);
+            if (!ok) {
+                // 有的实现 rename 不覆盖已存在目标：删掉再试一次
+                target.delete();
+                ok = tmp.renameTo(target);
+            }
+            if (!ok) {
+                tmp.delete();
+            }
         } catch (Throwable unused) {
         }
-        prefs(context).edit().putString(KEY_JSON, str).commit();
+        // prefs 这一份跟文件内容保持一致：文件读不到（或写坏了）时 load 会退到这里
+        boolean prefsOk = false;
+        try {
+            prefsOk = prefs(context).edit().putString(KEY_JSON, str).commit();
+        } catch (Throwable unused) {
+        }
+        return ok || prefsOk;
     }
 }

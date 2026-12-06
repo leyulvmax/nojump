@@ -30,6 +30,8 @@ public final class RuleOps {
             }
             if (K.OP_CLEAR_DIAG.equals(stringExtra)) {
                 DiagBus.clear();
+                // 异常计数属于诊断数据：清空之后还留着「异常 37 次」，用户会以为刚又出错了
+                Fault.reset();
                 Diag.log("op: clear_diag");
                 return;
             }

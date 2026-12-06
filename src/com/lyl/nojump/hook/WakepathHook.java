@@ -1,5 +1,6 @@
 package com.lyl.nojump.hook;
 
+import com.lyl.nojump.core.Health;
 import com.lyl.nojump.core.Diag;
 import com.lyl.nojump.core.LogSink;
 import com.lyl.nojump.core.RuleStore;
@@ -65,6 +66,7 @@ public final class WakepathHook {
                     XposedBridge.hookMethod(method, new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam methodHookParam) {
+                            Health.markAuxHit(Health.AUX_WAKEPATH);
                             try {
                                 Rules rules = RuleStore.get();
                                 if (rules != null && rules.enabled && rules.bypassWakepath

@@ -1,5 +1,6 @@
 package com.lyl.nojump.hook;
 
+import com.lyl.nojump.core.Health;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.os.Binder;
@@ -78,6 +79,7 @@ public final class ServiceHook {
                     new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
+                            Health.markAuxHit(Health.AUX_SVC);
                             try {
                                 onCall(param.args, type);
                             } catch (Throwable unused) {

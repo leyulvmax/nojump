@@ -88,7 +88,11 @@ public final class Engine {
         try {
             return decideInner(intent, i, str, i2);
         } catch (Throwable th) {
+            // 安全放行原则不动：模块异常不能把用户困在打不开应用的状态里。
+            // 但现在要留下「出了什么事」——以前只有一行 logcat，诊断页里看不到，
+            // 用户会觉得「模块开着，只是不拦了」其实是判定链崩了。
             LogSink.error("Engine.decide", th);
+            Fault.note(Fault.DECIDE, "decide", th);
             return Decision.allow("exception", null, null);
         }
     }
@@ -454,7 +458,10 @@ public final class Engine {
                 return Decision.allow("system-app-uri", packageName, strHostOf);
             }
             return askOrFlow("uri-grant", packageName, strHostOf, str);
-        } catch (Throwable unused) {
+        } catch (Throwable th) {
+            // 这一支原来吞掉异常、静默放行，判定结果变成 reason="error" ——
+            // 用户只会看到「这次没问我就跳了」，日志里什么都查不到。
+            Fault.note(Fault.DECIDE, "uri-branch", th);
         }
         return Decision.allow("error", packageName, null);
     }
@@ -485,7 +492,9 @@ public final class Engine {
             return rules.logOnly
                     ? Decision.allow("logonly:blacklist", strTarget, strHostBlack, activityOf(intent))
                     : Decision.block("caller-blacklist", strTarget, strHostBlack, activityOf(intent));
-        } catch (Throwable unused) {
+        } catch (Throwable th) {
+            // 黑名单没判成就等于放行一次；至少要让人能在诊断里看见
+            Fault.note(Fault.AUX, "blacklist", th);
             return null;
         }
     }
@@ -495,7 +504,8 @@ public final class Engine {
             if (Flow.isHot(str4, str2)) {
                 return Decision.allow("flow", str2, str3);
             }
-        } catch (Throwable unused) {
+        } catch (Throwable th) {
+            Fault.note(Fault.AUX, "flow", th);
         }
         return Decision.ask(str, str2, str3);
     }
@@ -564,6 +574,12 @@ public final class Engine {
     /** 静态桌面包名表（界面侧过滤历史记录复用，避免只靠 PMS 查询） */
     public static String[] launcherPackages() {
         return LAUNCHER_PKGS;
+    }
+
+    /** 测试用：清掉「桌面包名」的缓存，让每个用例都从干净状态开始 */
+    public static void resetHomeForTest() {
+        homePkg = null;
+        homeTryMs = 0L;
     }
 
     /** 静态表 + 运行时解析，两条路任意一条命中就算桌面 */

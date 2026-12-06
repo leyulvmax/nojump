@@ -98,9 +98,22 @@ public final class Flow {
         }
     }
 
+    /**
+     * 测试用：清空放行窗口。
+     *
+     * <p>窗口状态是进程级静态的，一个用例 mark 过之后，下一个用例会在 1.2 秒内被判成
+     * 「同一次点击的续集」，于是「该弹框」的断言全都被静默放行。生产代码不调用它。
+     */
+    public static void clearForTest() {
+        synchronized (PAIRS) {
+            PAIRS.clear();
+        }
+        contPkg = null;
+        contTs = 0L;
+    }
+
     /** 链路进行中（只给结果日志做判断用） */
-    public static boolean active() {
-        long jCurrentTimeMillis = System.currentTimeMillis();
+    public static boolean active() {        long jCurrentTimeMillis = System.currentTimeMillis();
         synchronized (PAIRS) {
             prune(jCurrentTimeMillis);
             if (!PAIRS.isEmpty()) {

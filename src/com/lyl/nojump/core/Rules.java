@@ -137,7 +137,31 @@ public class Rules {
             if (str == null) {
                 return str2 == null;
             }
-            return str2 != null && (str2.equals(str) || str2.endsWith(new StringBuilder(".").append(str).toString()));
+            if (str2 == null) {
+                return false;
+            }
+            // 快路径：绝大多数规则和链接写法完全一致，不走下面的规范化
+            if (str2.equals(str) || str2.endsWith("." + str)) {
+                return true;
+            }
+            // 域名不区分大小写，末尾的点等价（"Example.COM." 与 "example.com" 是同一台）。
+            // 只在快路径不相等时才算，热路径不受影响。
+            String a = canonHost(str);
+            if (a.isEmpty()) {
+                return false;
+            }
+            String b = canonHost(str2);
+            return b.equals(a) || b.endsWith("." + a);
+        }
+
+        /** 域名规范化：去掉末尾的点、转小写 */
+        private static String canonHost(String str) {
+            int end = str.length();
+            while (end > 0 && str.charAt(end - 1) == '.') {
+                end--;
+            }
+            String trimmed = end == str.length() ? str : str.substring(0, end);
+            return trimmed.toLowerCase(java.util.Locale.US);
         }
 
         /** 这条规则是不是针对具体页面（而不是整个应用） */
@@ -235,7 +259,7 @@ public class Rules {
      * 用户得「拒绝两次」才不再被问。这里折成 com.tencent.mm.plugin.appbrand.*，
      * 同一 src / dst / host / 方向只留一条。
      */
-    static void collapseAppBrandRules(List<Rule> list) {
+    public static void collapseAppBrandRules(List<Rule> list) {
         HashMap<String, Rule> map = new HashMap<String, Rule>();
         ArrayList<Rule> out = new ArrayList<Rule>();
         for (Rule rule : list) {

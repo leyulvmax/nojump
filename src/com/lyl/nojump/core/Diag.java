@@ -15,8 +15,24 @@ public final class Diag {
     private Diag() {
     }
 
+    /**
+     * 测试用：只把消息交给 LogSink，不落盘。
+     *
+     * <p>JVM 里 {@link K#DIR}（{@code /data/system/appjump}）会被当成当前盘根目录，
+     * 每跑一次判定就在系统盘上建一个 C:\data\... 并追加写，既污染机器又拖慢测试。
+     * 生产代码不会设置它。
+     */
+    private static volatile boolean testQuiet;
+
+    public static void setQuietForTest(boolean quiet) {
+        testQuiet = quiet;
+    }
+
     public static void log(String str) {
         LogSink.info(str);
+        if (testQuiet) {
+            return;
+        }
         synchronized (LOCK) {
             try {
                 File file = new File(K.DIR);

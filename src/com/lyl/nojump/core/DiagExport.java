@@ -63,7 +63,30 @@ public final class DiagExport {
                 .append(" · 心跳 ").append(ts > 0 ? ago(ts) : "-")
                 .append(" · 累计处理 ").append(hits).append(" 次\n");
         sb.append("Hook 版本: ").append(HookStatus.ver(ctx)).append('\n');
+        // 运行状态：把「装了」「注入了」「装上了」「真的有命中」四件事分开写。
+        // 以前只有「已激活 / 未激活」一行，用户报「拦不住」时无法判断是哪一段断了。
+        int st = HookStatus.state(ctx);
+        String detail = HookStatus.detail(ctx);
+        sb.append("运行状态 : ").append(Health.name(st))
+                .append(detail.isEmpty() ? "（系统侧未上报细节）" : " · " + detail).append('\n');
+        long lastHit = HookStatus.lastHit(ctx);
+        sb.append("最近命中 : ").append(lastHit > 0 ? ago(lastHit) : "本次开机后还没有命中过").append('\n');
+        String fault = HookStatus.fault(ctx);
+        if (fault != null && !fault.isEmpty()) {
+            sb.append("最近异常 : ").append(fault).append('\n');
+        }
         sb.append("Root     : ").append(RootShell.available() ? "可用" : "不可用（日志只能读本地镜像）").append('\n');
+        // 兼容性报告整段带出来：用户报「拦不住」时，第一件事是确认
+        // 要挂的类/方法/字段在这台机器上到底还在不在，而不是先猜版本号。
+        String compat = HookStatus.compat(ctx);
+        if (compat != null && !compat.isEmpty()) {
+            sb.append("兼容性   :\n");
+            for (String line : compat.split("\n")) {
+                sb.append("  ").append(line).append('\n');
+            }
+        } else {
+            sb.append("兼容性   : 系统侧未上报（旧版本模块或探测未执行）\n");
+        }
 
         String diag = readSys(DIAG, null);
         String history = readSys(K.HISTORY, new File(ctx.getFilesDir(), "log.jsonl").getAbsolutePath());

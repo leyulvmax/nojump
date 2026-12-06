@@ -14,7 +14,8 @@
 
 | 版本 | 说明 | 下载 |
 |---|---|---|
-| **v1.9.2** | 最新版 · 记录里能「以后询问」，判定开关搬到功能页 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [Gitee 直链](https://gitee.com/leyulvmax/appjump/raw/v1.9.2/nojump-1.9.2.apk) |
+| **v1.9.3** | 最新版 · 负一屏 / 小部件 / 通知的询问不再静默失败，新增运行状态与规则检查 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [Gitee 直链](https://gitee.com/leyulvmax/appjump/raw/v1.9.3/nojump-1.9.3.apk) |
+| v1.9.2 | 记录里能「以后询问」，判定开关搬到功能页 | [nojump-1.9.2.apk](https://gitee.com/leyulvmax/appjump/raw/v1.9.2/nojump-1.9.2.apk) |
 | v1.9.1 | 应用内部的跳转也能看、能只拦那一页 | [nojump-1.9.1.apk](https://gitee.com/leyulvmax/appjump/raw/v1.9.1/nojump-1.9.1.apk) |
 | v1.8.10 | 拦一次就记住，不再要求连拒两次 | [nojump-1.8.10.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.10/nojump-1.8.10.apk) |
 | v1.8.9 | 小程序规则所有入口都生效、点规则看详情 | [nojump-1.8.9.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.9/nojump-1.8.9.apk) |
@@ -99,6 +100,20 @@
 ---
 
 ## 更新说明
+
+### v1.9.3
+
+这一版修的是一个「有记录、没弹窗」的老问题，另外把「出问题怎么自己看出来」补齐了。
+
+- **负一屏、桌面小部件、点通知打开的跳转，询问弹层真的会弹了**：这三类入口都是 `PendingIntent` 发起的跳转。以前的询问分支为了绕开厂商的链式启动确认，把这次启动的 uid 改成 `1000`、包名改成 `android`，但真实发起者仍是原应用。系统在 `executeRequest` 里做 AppOps 校验时发现「包 `android` 不属于 uid 10140」，抛 `SecurityException` 把整次启动取消 —— 确认页连 `ActivityRecord` 都没建出来，所以记录里明明写着「询问」，屏幕上什么都没有。现在只换 binder 身份（`asSystem()`），不再动请求里的 uid 和包名，身份自洽，校验能过。顺带 `Req.setCallingUid` 加了读回校验：uid 没真正改成目标值时不会只改包名，避免留下「uid 是 A、包名是 B」的半成品身份。
+- **诊断页多一张「运行状态」卡**：以前「已激活」只是个开关值，Hook 到底装配到哪一步、缺哪个方法，只能翻 logcat。现在分四态（未进入 / 已进入未装配 / 部分可用 / 正常），写清「核心 Hook 已装 · 辅助 result=1 wakepath=1 svc=1 · 探测 核心 4/4 可选 6/6 · 命中 N 次 · 熔断=关」，再加一行「最近异常」和「兼容性缺项」。首页的「已激活」也跟着这个状态走，装配失败时不会再骗人。
+- **兼容性探测**：启动时先只读探一遍关键结构（`ActivityStarter#execute|executeRequest`、`mRequest`、`Request.intent` 是硬需求；`callingUid` / `resultTo` / `ActivityRecord#sendResult` / `ActiveServices#startServiceLocked` 是可选），探测结果与 install 返回值交叉校验，缺哪一项在诊断页直接列出来 —— 换 ROM 或升系统之后不用靠猜。
+- **熔断能自己恢复**：熔断状态改成只读快照落盘（带版本号）。换了新版本自动解禁；同版本连续三次启动正常也解禁；急着用可以 root 删掉 `disable` 文件。以前一旦熔断就只能清数据。
+- **规则页多一个「规则检查」**：只在真有问题时出现，列出「完全重复 / 同条件反结论 / 被更宽的规则吃掉 / 页面规则接管整应用规则 / 分组被停用 / 来源或目标为空永不命中」。判据严格对齐真实判定顺序（页面级先查且优先、精确类名压通配、同层先到先得），只分析不改规则 —— 冲突常常是有意设的，所以这里没有「一键修复」。
+- **导入规则更稳**：拆成「只读校验 → 纯内存合并 → 原子写」三步。文件结构坏了（不是 JSON、`rules` 不是数组）整份拒绝并点名是哪个字段，不会导进去半份；单条坏数据跳过并在摘要里报数；`src`/`dst` 为空的条目直接丢弃（以前会被补成 `*`，等于「任何来源」）；手写的 `.ui.PayActivity` 自动补成全类名；导入时明确区分「新增 / 已有 / **和本机结论相反**」，后者会告诉你「保留了你原来的设定」，不再静默丢弃。本机镜像改成临时文件 + rename，写不进去就报「导入没有生效」。
+- **域名匹配修了两个漏**：规则里的域名现在大小写不敏感、末尾的点等价（`Example.COM`、`evil.com.` 以前永远不命中）。
+- 异常不再无声：判定、辅助 Hook、诊断、规则读取四类异常各自计数，同类 60 秒只落一行、每 100 次补一行，消息脱敏（截断 96 字符、URI 只留 scheme），全部不会影响判定结果（fail-open）。
+- 测试从 6 套扩到 15 套、约 500 项断言，负一屏这类询问路径、导入的各种坏文件、规则的每一种冲突形态都有覆盖。
 
 ### v1.9.2
 
@@ -247,7 +262,8 @@
 build.sh          javac → d8 → 重组 apk（改包名/版本号/图标/权限）→ zipalign → apksigner
 patch_manifest.py 直接改二进制 AXML：字符串池替换、加 uses-permission、改 versionCode
 patch_icon.py     改 res/r2.xml 的矢量路径与配色
-src/              43 个 Java 文件，约 14550 行
+src/              47 个 Java 文件，约 16724 行
+test/             28 个测试/桩文件，约 4207 行（run_tests.sh 一键跑）
 libs/xp.jar       Xposed API 桩，仅编译期使用（Apache-2.0，来自 LSPosed）
 ```
 
@@ -276,7 +292,7 @@ bash build.sh
 
 ```bash
 git checkout master && git pull
-git tag -a v1.9.2 -m "v1.9.2"
+git tag -a v1.9.3 -m "v1.9.3"
 git push origin master --tags
 git push github master:main --tags
 ```
@@ -289,10 +305,10 @@ git push github master:main --tags
 
 ```json
 {
-  "versionCode": 10902,
-  "versionName": "1.9.2",
+  "versionCode": 10903,
+  "versionName": "1.9.3",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v1.9.2/nojump-1.9.2.apk",
+  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v1.9.3/nojump-1.9.3.apk",
   "note": "本次改了什么"
 }
 ```
@@ -311,7 +327,7 @@ https://gitee.com/leyulvmax/appjump/raw/master/update.json
 
 `versionCode` 比当前安装的大才会提示更新。`urlAlt` 是备用下载地址（APK 直链），弹窗里会多出一行「GitHub 打不开？走备用下载页」。
 
-备用直链走 Gitee 并**钉在 tag 上**（`raw/v1.9.2/`）而不是 `master`：tag 是不可变的，指哪打哪，也不会因为主干换包而指到别处。jsDelivr（`@v1.9.2`）留作海外网络备用 —— 它和 GitHub 一样在国内常被 reset，实测在目标机器上直接连不上，所以不再当主兜底。
+备用直链走 Gitee 并**钉在 tag 上**（`raw/v1.9.3/`）而不是 `master`：tag 是不可变的，指哪打哪，也不会因为主干换包而指到别处。jsDelivr（`@v1.9.3`）留作海外网络备用 —— 它和 GitHub 一样在国内常被 reset，实测在目标机器上直接连不上，所以不再当主兜底。
 
 ---
 

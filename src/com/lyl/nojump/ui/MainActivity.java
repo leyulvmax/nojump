@@ -35,7 +35,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import com.lyl.nojump.core.DiagExport;
+import com.lyl.nojump.core.Health;
 import com.lyl.nojump.core.HookStatus;
+import com.lyl.nojump.core.RuleAudit;
 import com.lyl.nojump.core.Rules;
 import com.lyl.nojump.core.UpdateChecker;
 import com.lyl.nojump.data.LiveSync;
@@ -1019,22 +1021,52 @@ public class MainActivity extends Activity {
             // 跟文件名走的话，同一个文件导两次会并回一个组，几十条攒在一起没法整组开关
             String groupName = nextImportGroupName();
             String from = pickedFileName(uri);
-            int[] result = RuleFile.importText(this, RuleFile.readAll(in), groupName);
+            RuleFile.ImportResult result = RuleFile.importText(this, RuleFile.readAll(in), groupName);
             this.rules = RulesRepo.load(this);
             refresh();
-            if (result[0] == 0 && result[1] == 0) {
-                toast("没有新内容，这些规则本机都已经有了");
-            } else {
-                toast("已导入 " + result[0] + " 条规则到「" + groupName + "」"
-                        + (from == null ? "" : "（" + from + "）") + "、"
-                        + result[1] + " 个名单条目，现有 " + result[2] + " 条规则");
-            }
+            toast(importSummary(result, groupName, from));
         } catch (IllegalArgumentException e) {
             String message = e.getMessage();
             toast(message == null || message.isEmpty() ? "导入失败" : message);
+        } catch (IllegalStateException e) {
+            // 合并成功但写盘失败：必须说「没生效」，不能报成读取失败
+            String message = e.getMessage();
+            toast(message == null || message.isEmpty() ? "导入没有生效" : message);
         } catch (Throwable th) {
             toast("读取失败：" + th.getMessage());
         }
+    }
+
+    /**
+     * 导入结果的一句话摘要。
+     *
+     * <p>三种情况都要说清楚，尤其「条件一样、结论相反」：这种条目按既有约定保留本机判定，
+     * 如果只说「已导入 N 条」，用户会以为自己那份拦截规则生效了，实际一条都没变。
+     */
+    private String importSummary(RuleFile.ImportResult result, String groupName, String from) {
+        StringBuilder sb = new StringBuilder();
+        if (result.changed()) {
+            sb.append("已导入 ").append(result.addedRules).append(" 条规则到「")
+                    .append(groupName).append("」");
+            if (result.addedNames > 0) {
+                sb.append("、").append(result.addedNames).append(" 个名单条目");
+            }
+            sb.append("，现有 ").append(result.totalRules).append(" 条");
+        } else if (result.keptRules > 0 || result.conflicts > 0) {
+            sb.append("没有新内容，这些规则本机都已经有了");
+        } else {
+            sb.append("没有可导入的规则");
+        }
+        if (result.conflicts > 0) {
+            sb.append("；").append(result.conflicts).append(" 条和本机结论相反，保留了你原来的设定");
+        }
+        if (result.warning != null) {
+            sb.append("；").append(result.warning);
+        }
+        if (from != null && result.changed()) {
+            sb.append("（").append(from).append("）");
+        }
+        return sb.toString();
     }
 
     /** 下一组的名字：从「导入规则1」开始找第一个没被占用的序号 */
@@ -2345,6 +2377,26 @@ public class MainActivity extends Activity {
             return;
         }
 
+        // 规则检查入口：只在「真有规则可能不生效」时出现。
+        // 重复条目、整组停用这些用户自己知道的事不打扰 —— 弹一个永远挂着的提示，
+        // 用户点两次没收获之后就再也不看了。
+        List<RuleAudit.Note> audit = RuleAudit.scan(this.rules);
+        int serious = RuleAudit.seriousCount(audit);
+        if (serious > 0) {
+            final List<RuleAudit.Note> notes = audit;
+            LinearLayout linearLayoutCheck = cardBox();
+            navCard(linearLayoutCheck, Glyph.SEAL, UiKit.DANGER, "规则检查",
+                    "有 " + serious + " 处规则可能不生效，点开看原因",
+                    new View.OnClickListener() {
+                        @Override
+                        public void onClick(View view) {
+                            showAuditSheet(notes);
+                        }
+                    });
+            linearLayoutBox.addView(linearLayoutCheck);
+            linearLayoutBox.addView(UiKit.spacer(this, 10.0f));
+        }
+
         HashMap<String, List<Rules.Rule>> groups = new HashMap<String, List<Rules.Rule>>();
         List<String> order = ruleGroupOrder(groups);
 
@@ -2391,6 +2443,62 @@ public class MainActivity extends Activity {
                 }
             });
         }
+    }
+
+    /**
+     * 规则检查详情。
+     *
+     * <p>只解释「哪条对哪条不生效」，没有任何操作按钮 —— 冲突往往是用户有意设置的
+     * （整应用放行 + 某页面拦掉），给一个「一键修复」等于替他做决定。
+     */
+    private void showAuditSheet(List<RuleAudit.Note> notes) {
+        Sheet sheet = Sheet.center(this, "规则检查",
+                "说明规则之间怎么互相影响，不会改动任何规则");
+        LinearLayout linearLayoutColumn = UiKit.column(this);
+        int iDp = UiKit.dp(this, 20.0f);
+        linearLayoutColumn.setPadding(iDp, 0, iDp, UiKit.dp(this, 2.0f));
+        boolean zFirst = true;
+        for (RuleAudit.Note note : notes) {
+            if (!zFirst) {
+                linearLayoutColumn.addView(UiKit.divider(this, 0.0f));
+            }
+            zFirst = false;
+            linearLayoutColumn.addView(auditRow(note));
+        }
+        sheet.content(linearLayoutColumn);
+        sheet.buttons("关闭", null, null, null);
+        sheet.show();
+    }
+
+    /** 一条提示：分类 + 原因 + 涉及的那条规则 */
+    private View auditRow(RuleAudit.Note note) {
+        LinearLayout linearLayoutColumn = UiKit.column(this);
+        linearLayoutColumn.setPadding(0, UiKit.dp(this, 10.0f), 0, UiKit.dp(this, 10.0f));
+        int iColor = (note.kind == RuleAudit.CONFLICT || note.kind == RuleAudit.SHADOWED
+                || note.kind == RuleAudit.DEAD) ? UiKit.DANGER : UiKit.INK2;
+        linearLayoutColumn.addView(UiKit.text(this, note.title, 13.5f, iColor, true));
+        LinearLayout.LayoutParams layoutParamsDetail = new LinearLayout.LayoutParams(-1, -2);
+        layoutParamsDetail.topMargin = UiKit.dp(this, 3.0f);
+        linearLayoutColumn.addView(UiKit.text(this, note.detail, 11.5f, UiKit.INK3, false),
+                layoutParamsDetail);
+        if (note.index >= 0 && note.index < this.rules.rules.size()) {
+            Rules.Rule rule = this.rules.rules.get(note.index);
+            LinearLayout.LayoutParams layoutParamsRule = new LinearLayout.LayoutParams(-1, -2);
+            layoutParamsRule.topMargin = UiKit.dp(this, 5.0f);
+            linearLayoutColumn.addView(
+                    UiKit.text(this, auditRuleLine(rule), 11.5f, UiKit.INK2, false),
+                    layoutParamsRule);
+        }
+        return linearLayoutColumn;
+    }
+
+    /** 一条规则的单行摘要：来源 → 目标 · 范围 · 结论 */
+    private String auditRuleLine(Rules.Rule rule) {
+        String strScope = rule.isActRule() ? "仅 " + Rules.shortAct(rule.act) : "整个应用";
+        if (rule.host != null && !"*".equals(rule.host)) {
+            strScope = strScope + " · " + rule.host;
+        }
+        return rule.src + " → " + rule.dst + " · " + strScope + " · " + (rule.allow ? "允许" : "拦截");
     }
 
     /**
@@ -2587,11 +2695,17 @@ public class MainActivity extends Activity {
         linearLayout.removeAllViews();
         long jTs = HookStatus.ts(this);
         boolean z = jTs > 0 && System.currentTimeMillis() - jTs < 3600000L;
-        int i = z ? UiKit.OK : UiKit.DANGER;
+        // 心跳新鲜不等于「能用」：装配失败或已熔断时系统侧照样可能留下新鲜的时间戳
+        // （上一次开机），那种情况下面还写着「已处理 N 次跳转」，等于骗人。
+        // 所以首页这一句现在跟运行状态走：不可用就按未激活算。
+        int iState = z ? HookStatus.state(this) : Health.UNKNOWN;
+        boolean zDead = z && iState == Health.DEAD;
+        boolean zOk = z && !zDead;
+        int i = zOk ? UiKit.OK : UiKit.DANGER;
 
         FrameLayout frameLayout = new FrameLayout(this);
         android.graphics.drawable.GradientDrawable gradientDrawable = new android.graphics.drawable.GradientDrawable();
-        gradientDrawable.setColor(z ? UiKit.OK_SOFT : UiKit.DANGER_SOFT);
+        gradientDrawable.setColor(zOk ? UiKit.OK_SOFT : UiKit.DANGER_SOFT);
         gradientDrawable.setCornerRadius(UiKit.dp(this, 26.0f));
         frameLayout.setBackground(gradientDrawable);
         try {
@@ -2599,7 +2713,7 @@ public class MainActivity extends Activity {
         } catch (Throwable unused) {
         }
 
-        Glyph glyph = new Glyph(this, Glyph.SEAL, UiKit.alpha(i, z ? 0.20f : 0.16f));
+        Glyph glyph = new Glyph(this, Glyph.SEAL, UiKit.alpha(i, zOk ? 0.20f : 0.16f));
         FrameLayout.LayoutParams layoutParamsSeal = new FrameLayout.LayoutParams(UiKit.dp(this, 152.0f), UiKit.dp(this, 152.0f), 21 | 80);
         layoutParamsSeal.rightMargin = UiKit.dp(this, -42.0f);
         layoutParamsSeal.bottomMargin = UiKit.dp(this, -46.0f);
@@ -2607,9 +2721,11 @@ public class MainActivity extends Activity {
 
         LinearLayout linearLayoutColumn = UiKit.column(this);
         linearLayoutColumn.setPadding(UiKit.dp(this, 20.0f), UiKit.dp(this, 17.0f), UiKit.dp(this, 20.0f), UiKit.dp(this, 19.0f));
-        linearLayoutColumn.addView(UiKit.text(this, z ? "模块已激活" : "模块未激活", 21.0f, z ? UiKit.INK : UiKit.DANGER, true));
+        linearLayoutColumn.addView(UiKit.text(this, zOk ? "模块已激活" : "模块未激活", 21.0f, zOk ? UiKit.INK : UiKit.DANGER, true));
 
-        String str = "v" + versionName() + (z ? " · 已处理 " + HookStatus.hits(this) + " 次跳转" : (jTs > 0 ? " · 心跳过期" : ""));
+        String strState = (iState == Health.OK || iState == Health.UNKNOWN) ? "" : " · " + Health.name(iState);
+        String str = "v" + versionName()
+                + (z ? " · 已处理 " + HookStatus.hits(this) + " 次跳转" + strState : (jTs > 0 ? " · 心跳过期" : ""));
         TextView textView = UiKit.text(this, str, 12.5f, UiKit.INK2, false);
         LinearLayout.LayoutParams layoutParamsVer = new LinearLayout.LayoutParams(-2, -2);
         layoutParamsVer.topMargin = UiKit.dp(this, 5.0f);

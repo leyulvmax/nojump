@@ -90,6 +90,10 @@ public final class PkgCache {
         if (pm != null) {
             return true;
         }
+        // 测试模式下不去反射 ActivityThread（JVM 里没有），调用方按「PM 不可用」处理
+        if (testReady) {
+            return false;
+        }
         // 失败后别每次都重试，system_server 里查包很贵
         if (System.currentTimeMillis() - lastTryMs < 5000L) {
             return false;
@@ -98,7 +102,7 @@ public final class PkgCache {
     }
 
     public static boolean isReady() {
-        return pm != null;
+        return pm != null || testReady;
     }
 
     /** system_server 的 system context，给心跳 / Settings 写入用 */
@@ -113,6 +117,42 @@ public final class PkgCache {
         APPS.clear();
         RESOLVES.clear();
         UID_PKGS.clear();
+    }
+
+    // ------------------------------------------------------ 单测钩子（生产路径不使用）
+
+    /**
+     * 测试模式：不碰真的 PackageManager。
+     *
+     * <p>Engine 的判定链第一件事就是 {@link #isReady()}，JVM 里没有 PM，于是永远返回
+     * "no-pm" —— 完整跳转流程在单测里一行都走不到。这里让测试能声明「PM 有这些包」，
+     * 生产代码只要不调用这两个方法就完全不受影响。
+     */
+    private static volatile boolean testReady;
+
+    /** 测试用：声明 PM 可用 */
+    public static void setReadyForTest(boolean ready) {
+        testReady = ready;
+    }
+
+    /** 测试用：预置一个包（uid / 是否系统应用），命中缓存后不会去问 PM */
+    public static void putAppForTest(String pkg, int uid, boolean system) {
+        if (pkg != null) {
+            APPS.put(pkg, new AppInfo(uid, system, pkg));
+        }
+    }
+
+    /** 测试用：清掉测试态，别把假包留给下一个用例 */
+    public static void resetForTest() {
+        testReady = false;
+        APPS.clear();
+        RESOLVES.clear();
+        UID_PKGS.clear();
+        homePkgReset();
+    }
+
+    private static void homePkgReset() {
+        Engine.resetHomeForTest();
     }
 
     public static AppInfo appInfo(String str, int i) {

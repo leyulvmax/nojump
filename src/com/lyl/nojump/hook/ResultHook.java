@@ -1,5 +1,6 @@
 package com.lyl.nojump.hook;
 
+import com.lyl.nojump.core.Health;
 import com.lyl.nojump.core.Diag;
 import com.lyl.nojump.core.Flow;
 import de.robv.android.xposed.XC_MethodHook;
@@ -64,6 +65,8 @@ public final class ResultHook {
             java.util.Set<XC_MethodHook.Unhook> unhooks = XposedBridge.hookAllMethods(clsFindClass, "sendResult", new XC_MethodHook() {
                 @Override // de.robv.android.xposed.XC_MethodHook
                 protected void beforeHookedMethod(XC_MethodHook.MethodHookParam methodHookParam) {
+                    // 命中打点：区分「hook 挂上了」和「hook 真的被调用过」（无 I/O）
+                    Health.markAuxHit(Health.AUX_RESULT);
                     try {
                         if (!Flow.active()) {
                             return;

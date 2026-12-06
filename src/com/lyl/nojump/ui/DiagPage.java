@@ -14,6 +14,8 @@ import android.widget.Toast;
 
 import com.lyl.nojump.core.DiagExport;
 import com.lyl.nojump.core.DiagReader;
+import com.lyl.nojump.core.Health;
+import com.lyl.nojump.core.HookStatus;
 import com.lyl.nojump.data.RulesRepo;
 
 import java.text.SimpleDateFormat;
@@ -50,13 +52,41 @@ public final class DiagPage {
         int iSide = UiKit.dp(act, 18.0f);
         box.setPadding(iSide, UiKit.dp(act, 8.0f), iSide, UiKit.dp(act, 24.0f));
 
+        // 运行状态卡：先给一句结论，细节压到下一行。
+        // 诊断页是排障入口，但不该让人一上来就读 "core=1 result=0"。
+        LinearLayout healthCard = UiKit.column(act);
+        healthCard.setBackground(UiKit.card(act, 18.0f));
+        healthCard.setPadding(UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f), UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f));
+        LinearLayout healthHead = UiKit.row(act);
+        healthHead.addView(UiKit.text(act, "运行状态", 13.0f, UiKit.INK2, false),
+                new LinearLayout.LayoutParams(0, -2, 1.0f));
+        final TextView stateView = UiKit.text(act, "", 13.0f, UiKit.INK2, true);
+        healthHead.addView(stateView);
+        healthCard.addView(healthHead);
+        final TextView detailView = UiKit.text(act, "", 11.5f, UiKit.INK2, false);
+        LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(-1, -2);
+        detailLp.topMargin = UiKit.dp(act, 6.0f);
+        healthCard.addView(detailView, detailLp);
+        final TextView faultView = UiKit.text(act, "", 11.5f, UiKit.DANGER, false);
+        LinearLayout.LayoutParams faultLp = new LinearLayout.LayoutParams(-1, -2);
+        faultLp.topMargin = UiKit.dp(act, 4.0f);
+        healthCard.addView(faultView, faultLp);
+        // 兼容性缺项：没有缺项时整行隐藏，正常人看不到这一行
+        final TextView compatView = UiKit.text(act, "", 11.5f, UiKit.INK2, false);
+        LinearLayout.LayoutParams compatLp = new LinearLayout.LayoutParams(-1, -2);
+        compatLp.topMargin = UiKit.dp(act, 4.0f);
+        healthCard.addView(compatView, compatLp);
+        box.addView(healthCard);
+
         // 状态行：条数 / 丢弃 / 最近
         final TextView statusView = UiKit.text(act, "", 12.5f, UiKit.INK2, false);
         LinearLayout status = UiKit.column(act);
         status.setBackground(UiKit.card(act, 18.0f));
         status.setPadding(UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f), UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f));
         status.addView(statusView);
-        box.addView(status);
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(-1, -2);
+        statusLp.topMargin = UiKit.dp(act, 10.0f);
+        box.addView(status, statusLp);
 
         // 这句必须常驻：没有记录不等于没有跳转，是这套诊断最容易误读的地方
         LinearLayout warn = UiKit.column(act);
@@ -117,6 +147,7 @@ public final class DiagPage {
             @Override
             public void run() {
                 List<DiagReader.Item> all = DiagReader.tail(act, MAX_ROWS);
+                paintHealth(act, stateView, detailView, faultView, compatView);
                 paintStatus(act, statusView, all);
                 fill(act, listBox, all, cur[0]);
             }
@@ -138,6 +169,89 @@ public final class DiagPage {
                 DiagExport.share(act);
             }
         });
+    }
+
+    /**
+     * 运行状态：先说「能不能用」，再说「哪一项缺」。
+     *
+     * 三句话必须能分开读出来，所以分三个控件：
+     * 状态词（正常 / 部分可用 / 不可用 / 未上报）、细节行、最近异常行。
+     * 「未上报」不能显示成「正常」—— 装完没重启、心跳被系统设置库挡掉，
+     * 都会是「没有信息」，这两种情况下模块是否在拦完全未知。
+     */
+    private static void paintHealth(Activity act, TextView stateView, TextView detailView, TextView faultView,
+                                    TextView compatView) {
+        long ts = HookStatus.ts(act);
+        int st = HookStatus.state(act);
+        String detail = HookStatus.detail(act);
+        String fault = HookStatus.fault(act);
+        boolean alive = ts > 0 && System.currentTimeMillis() - ts < 3600000L;
+        if (!alive) {
+            stateView.setText("未上报");
+            stateView.setTextColor(UiKit.INK3);
+            detailView.setText(ts > 0
+                    ? "心跳已过期（最近一次 " + time(ts) + "）：可能刚重启还没注入，或模块被停用、被熔断。"
+                    : "还没有收到系统侧的状态。装完模块要重启一次才生效。");
+        } else {
+            stateView.setText(Health.name(st));
+            stateView.setTextColor(st == Health.OK ? UiKit.OK
+                    : st == Health.PARTIAL ? UiKit.ACCENT
+                    : st == Health.DEAD ? UiKit.DANGER : UiKit.INK3);
+            detailView.setText(detail == null || detail.isEmpty()
+                    ? "系统侧没有报细节（旧版本模块只写心跳）。" : detail);
+        }
+        if (fault == null || fault.isEmpty()) {
+            faultView.setVisibility(View.GONE);
+        } else {
+            faultView.setVisibility(View.VISIBLE);
+            faultView.setText("最近异常：" + fault);
+        }
+        // 兼容性缺项：只在真的缺了什么时出现。
+        // 全绿时整行隐藏 —— 用户不需要知道我们有几项探测是过的。
+        String missing = alive ? missingLines(HookStatus.compat(act)) : "";
+        if (missing.isEmpty()) {
+            compatView.setVisibility(View.GONE);
+        } else {
+            compatView.setVisibility(View.VISIBLE);
+            compatView.setText(missing);
+        }
+    }
+
+    /**
+     * 从兼容性报告里只挑「✗」那几行，压成一句话。
+     *
+     * <p>这是自家格式，直接按行解析：报告的多行全文在导出里，界面上只给缺什么、
+     * 缺了会怎样。「- 」开头的 ROM 项本来就标成不适用，不算缺项。
+     */
+    static String missingLines(String report) {
+        if (report == null || report.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(96);
+        for (String line : report.split("\n")) {
+            String t = line.trim();
+            if (!t.startsWith("✗")) {
+                continue;
+            }
+            String body = t.substring(1).trim();
+            if (sb.length() > 0) {
+                sb.append("；");
+            }
+            sb.append(body);
+            if (sb.length() > 150) {
+                sb.append("…");
+                break;
+            }
+        }
+        return sb.length() == 0 ? "" : "兼容性缺项：" + sb;
+    }
+
+    private static String time(long ts) {
+        try {
+            return new SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(new Date(ts));
+        } catch (Throwable unused) {
+            return String.valueOf(ts);
+        }
     }
 
     private static void paintStatus(Activity act, TextView view, List<DiagReader.Item> all) {

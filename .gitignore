@@ -8,3 +8,6 @@ test/out/
 test/flowout/
 test/reqout/
 test/stub/
+test/bin/
+test/logs/
+test/.srcs

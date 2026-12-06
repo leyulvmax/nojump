@@ -1,9 +1,14 @@
+import android.content.Intent;
 import com.lyl.nojump.hook.Req;
 import java.lang.reflect.Field;
 
 /**
  * 验证「整份 Request 字段快照 / 还原」这段纯反射逻辑。
  * 用一个形状接近 ActivityStarter$Request 的假类：包私有构造器、静态字段、final 字段、父子类字段。
+ *
+ * <p>intent 字段用真的 Intent 类型（test/androidstub 里的最小桩）：{@code Req.intent()} 会把它
+ * 强转成 Intent，字段声明成 Object 会直接 ClassCastException —— 以前这个测试因此一直被
+ * 标成 ENV-LIMITED，实际一行断言都没跑过。
  */
 public final class ReqCopyTest {
     private static int pass = 0;
@@ -20,7 +25,7 @@ public final class ReqCopyTest {
     }
 
     public static final class Request extends RequestBase {
-        Object intent = "ORIGINAL-INTENT";
+        Intent intent = new Intent();
         Object caller = "CALLER-THREAD";
         String callingPackage = "com.tencent.tm";
         int callingUid = 10456;
@@ -64,7 +69,7 @@ public final class ReqCopyTest {
             return;
         }
         eq(dst.callingPackage, "com.tencent.tm", "callingPackage 被还原");
-        eq(dst.intent, "ORIGINAL-INTENT", "intent 被还原");
+        check(dst.intent == src.intent, "intent 被还原（同一引用）");
         eq(dst.caller, "CALLER-THREAD", "caller 被还原");
         eq(dst.resultTo, "ACTIVITY-TOKEN", "resultTo 被还原");
         eq(dst.resultWho, "who", "resultWho 被还原");
@@ -81,12 +86,32 @@ public final class ReqCopyTest {
         // 快照拿到的必须是一个独立对象，不能是原对象本身
         Request snapshotSrc = new Request();
         Object snapshot = Req.copyRequest(snapshotSrc);
-        // 假 Request 里没有真的 android Intent，copyRequest 会走「没有 Intent 就不算数」的兜底
-        eq(snapshot, null, "没有 Intent 时快照返回 null（不冒险）");
+        check(snapshot != null && snapshot != snapshotSrc, "快照是新对象，不是原请求本身");
+        check(Req.intent(snapshot) == snapshotSrc.intent, "快照里的 Intent 与源请求同一个引用");
+        check(Req.copyInto(snapshot, dst2()) , "快照可以再写回另一个请求");
+
+        // 没有 Intent 的请求不许当有效快照：重放一个空请求比不弹框更糟
+        Request noIntent = new Request();
+        noIntent.intent = null;
+        eq(Req.copyRequest(noIntent), null, "没有 Intent 时快照返回 null（不冒险）");
 
         System.out.println("通过 " + pass + " 项，失败 " + fail + " 项");
         if (fail > 0) {
             System.exit(1);
+        }
+    }
+
+    private static Request dst2() {
+        Request dst = new Request();
+        dst.reset();
+        return dst;
+    }
+
+    private static void check(boolean ok, String str) {
+        if (ok) {
+            pass++;
+        } else {
+            fail(str + "：断言不成立");
         }
     }
 
