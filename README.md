@@ -14,7 +14,8 @@
 
 | 版本 | 说明 | 下载 |
 |---|---|---|
-| **v1.9.3** | 最新版 · 负一屏 / 小部件 / 通知的询问不再静默失败，新增运行状态与规则检查 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [Gitee 直链](https://gitee.com/leyulvmax/appjump/raw/v1.9.3/nojump-1.9.3.apk) |
+| **v1.9.4** | 最新版 · 新增「全部询问」，什么跳转都问一句，用来快速写规则 | [GitHub](https://github.com/leyulvmax/nojump/releases) · [Gitee 直链](https://gitee.com/leyulvmax/appjump/raw/v1.9.4/nojump-1.9.4.apk) |
+| v1.9.3 | 负一屏 / 小部件 / 通知的询问不再静默失败，新增运行状态与规则检查 | [nojump-1.9.3.apk](https://gitee.com/leyulvmax/appjump/raw/v1.9.3/nojump-1.9.3.apk) |
 | v1.9.2 | 记录里能「以后询问」，判定开关搬到功能页 | [nojump-1.9.2.apk](https://gitee.com/leyulvmax/appjump/raw/v1.9.2/nojump-1.9.2.apk) |
 | v1.9.1 | 应用内部的跳转也能看、能只拦那一页 | [nojump-1.9.1.apk](https://gitee.com/leyulvmax/appjump/raw/v1.9.1/nojump-1.9.1.apk) |
 | v1.8.10 | 拦一次就记住，不再要求连拒两次 | [nojump-1.8.10.apk](https://cdn.jsdelivr.net/gh/leyulvmax/nojump@v1.8.10/nojump-1.8.10.apk) |
@@ -78,6 +79,7 @@
 - **拦截范围**：不止浏览器链接，App 互拉、商店、分享回跳都拦得住，不依赖无障碍。
 - **移除澎湃弹窗**：HyperOS 的「链式启动确认」由本模块接管（`WakePathChecker`），一次跳转只问一遍。
 - **规则与名单**：白名单、黑名单、系统应用例外，支付往返免确认。
+- **全部询问**：临时把默认放行也改成询问（含应用内部翻页、系统应用、白名单），顺着弹框就能给页面写规则；和「增强模式（只补问认不出的新窗口）」是两回事，攒完规则记得关。
 - **仅记录模式**：只写日志不改道，先看清真实跳转再决定拦谁。
 - **不拖慢系统**：判定 1ms、弹窗首帧 43ms；默认不反序列化 Intent extras。
 - **桌面 / 系统不记录**：桌面点图标、系统拉起组件既不拦也不写历史。
@@ -100,6 +102,16 @@
 ---
 
 ## 更新说明
+
+### v1.9.4
+
+新增一个「全部询问」模式 —— 它不是增强模式的加强版，而是另一个方向：增强模式补问「认不出的新窗口」，它把**默认放行**全改成询问。
+
+- **功能页「临时工具」多了「全部询问」**：同应用内部翻页、目标是系统应用、目标或来源在白名单里、小程序确认关掉之后的那条放行 —— 这些本来静默通过的，现在都停下来问一句。
+- **定位是写规则的工具，不是日常模式**：顺着弹框点进去，弹层里的「保存为规则 → 只对这个页面」就能把这个页面记下来，攒完关掉。开着的时候应用里几乎每点一下都会弹，所以它单独放在「临时工具」一节，开关打开时会提示一句「建完记得关掉」。
+- **不该被模式盖掉的照旧**：你自己存过的规则（页面级 / 包级 / 同应用）、黑名单仍然优先 —— 否则「在弹层里点允许并存成规则」会存完还问，等于死循环；桌面点图标与退回桌面不问；分享面板与系统选择器不问（这两处改道会把链掐断，之前修过）；用户刚点过「允许」的那一跳及其重放不问；支付往返不问（钱的事不打断，`resultTo` 断了会回「已取消」）；仅记录模式仍然只记录、不弹框。
+- **判定只在一处收口**：`Engine.decide` 拿到 `decideCore` 的结果后再过一道 `askAllUpgrade`，用一张 `askAllCovers` 表列「哪些默认放行要升级」。以后新增默认放行分支不会漏，改豁免项也只改这一张表；升级失败一律退回原判定，不会让判定链崩掉。
+- 询问记录的原因写作 `ask-all`，在「最近记录」里按来源/目标正常分栏，同应用的那几条会落在第三栏。
 
 ### v1.9.3
 
@@ -262,8 +274,8 @@
 build.sh          javac → d8 → 重组 apk（改包名/版本号/图标/权限）→ zipalign → apksigner
 patch_manifest.py 直接改二进制 AXML：字符串池替换、加 uses-permission、改 versionCode
 patch_icon.py     改 res/r2.xml 的矢量路径与配色
-src/              47 个 Java 文件，约 16724 行
-test/             28 个测试/桩文件，约 4207 行（run_tests.sh 一键跑）
+src/              47 个 Java 文件，约 16889 行
+test/             28 个测试/桩文件，约 4281 行（run_tests.sh 一键跑）
 libs/xp.jar       Xposed API 桩，仅编译期使用（Apache-2.0，来自 LSPosed）
 ```
 
@@ -292,7 +304,7 @@ bash build.sh
 
 ```bash
 git checkout master && git pull
-git tag -a v1.9.3 -m "v1.9.3"
+git tag -a v1.9.4 -m "v1.9.4"
 git push origin master --tags
 git push github master:main --tags
 ```
@@ -305,10 +317,10 @@ git push github master:main --tags
 
 ```json
 {
-  "versionCode": 10903,
-  "versionName": "1.9.3",
+  "versionCode": 10904,
+  "versionName": "1.9.4",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v1.9.3/nojump-1.9.3.apk",
+  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v1.9.4/nojump-1.9.4.apk",
   "note": "本次改了什么"
 }
 ```
@@ -327,7 +339,7 @@ https://gitee.com/leyulvmax/appjump/raw/master/update.json
 
 `versionCode` 比当前安装的大才会提示更新。`urlAlt` 是备用下载地址（APK 直链），弹窗里会多出一行「GitHub 打不开？走备用下载页」。
 
-备用直链走 Gitee 并**钉在 tag 上**（`raw/v1.9.3/`）而不是 `master`：tag 是不可变的，指哪打哪，也不会因为主干换包而指到别处。jsDelivr（`@v1.9.3`）留作海外网络备用 —— 它和 GitHub 一样在国内常被 reset，实测在目标机器上直接连不上，所以不再当主兜底。
+备用直链走 Gitee 并**钉在 tag 上**（`raw/v1.9.4/`）而不是 `master`：tag 是不可变的，指哪打哪，也不会因为主干换包而指到别处。jsDelivr（`@v1.9.4`）留作海外网络备用 —— 它和 GitHub 一样在国内常被 reset，实测在目标机器上直接连不上，所以不再当主兜底。
 
 ---
 

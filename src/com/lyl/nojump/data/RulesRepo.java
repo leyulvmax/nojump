@@ -340,6 +340,19 @@ public final class RulesRepo {
         send(context, intentOp);
     }
 
+    /** 只改「全部询问：默认放行的也问一句」，其它 flag 保持不动 */
+    public static void setAskAll(Context context, boolean z) {
+        Rules rulesLoad = load(context);
+        rulesLoad.askAll = z;
+        saveMirror(context, rulesLoad);
+        Intent intentOp = op(K.OP_SET_FLAGS, context);
+        intentOp.putExtra(K.EXTRA_OP_ENABLED, rulesLoad.enabled);
+        intentOp.putExtra(K.EXTRA_OP_LOGONLY, rulesLoad.logOnly);
+        intentOp.putExtra(K.EXTRA_OP_KEEP_LOG, rulesLoad.keepLog);
+        intentOp.putExtra(K.EXTRA_OP_ASKALL, z);
+        send(context, intentOp);
+    }
+
     /** 清空诊断事件（系统侧删文件 + 归零计数） */
     public static void clearDiag(Context context) {
         try {

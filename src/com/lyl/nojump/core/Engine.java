@@ -97,7 +97,104 @@ public final class Engine {
         }
     }
 
+    /**
+     * 「全部询问」模式的作用面。
+     *
+     * 只列「默认放行」的那几档 —— 它们正是用户平时看不到、广告却能借道溜过去的地方：
+     * <ul>
+     *   <li>same-app / same-uid：应用内部翻页。增强模式只问「另起窗口」，这里连普通翻页也问；</li>
+     *   <li>system-app*：目标是系统应用（相册、商店、安装器、权限框）；</li>
+     *   <li>target-allowlist / caller-allowlist：两个白名单；</li>
+     *   <li>appbrand-allowed：小程序确认关掉之后的那条放行。</li>
+     * </ul>
+     *
+     * 不在表里的放行一律不升级，最重要的是这几条：
+     * <ul>
+     *   <li>rule-allow / act-allow / inner-rule-allow：用户自己存的显式规则，比模式更具体。
+     *       否则「在弹层里点允许并存成规则」这件事会失效 —— 存完还问，等于死循环；</li>
+     *   <li>launcher / launcher-target：桌面点图标、应用退回桌面。问了手机就没法用了；</li>
+     *   <li>share / chooser：分享面板与系统选择器，这两处是用户在挑，改道会把链掐断；</li>
+     *   <li>flow / inner-flow / appbrand-allowed-recent：用户刚点过「允许」的那一跳及其重放；</li>
+     *   <li>pay:back：支付回程，钱的事不打断（resultTo 断了会回「已取消」）；</li>
+     *   <li>unresolved / disabled / off / self / sys-caller / exception：本来就不该问。</li>
+     * </ul>
+     */
+    private static boolean askAllCovers(String str) {
+        if (str == null) {
+            return false;
+        }
+        switch (str) {
+            case "same-app":
+            case "same-uid":
+            case "system-app":
+            case "system-app-uri":
+            case "system-app-content":
+            case "target-allowlist":
+            case "caller-allowlist":
+            case "appbrand-allowed":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * 决定完了之后再收一道：「全部询问」模式下把默认放行改成询问。
+     *
+     * 放在这里而不是散在十几个 return 上，是为了让这个模式只有一处生效点 ——
+     * 加新的默认放行分支时不会漏，改豁免项时也只改 {@link #askAllCovers} 一张表。
+     *
+     * 升级成询问而不是直接抛 ask，是为了复用既有链路：askOrFlow 那套「刚批准过的
+     * 一跳别再问」的窗口仍然有效，否则用户点允许之后的重放会被自己再问一次。
+     */
+    private static Decision askAllUpgrade(Decision decision, Intent intent, int i, String str) {
+        try {
+            if (decision == null || decision.action != Decision.ALLOW) {
+                return decision;
+            }
+            Rules rules = RuleStore.get();
+            // logOnly 优先：只记录的模式下不弹框，否则「只记录」名不副实
+            if (rules == null || !rules.askAll || rules.logOnly) {
+                return decision;
+            }
+            if (!askAllCovers(decision.reason)) {
+                return decision;
+            }
+            String strTarget = decision.targetPkg;
+            if (strTarget == null || strTarget.length() == 0) {
+                return decision;
+            }
+            String strCaller = str;
+            if (strCaller == null) {
+                String[] strArr = PkgCache.packagesForUid(i);
+                if (strArr != null && strArr.length > 0) {
+                    strCaller = strArr[0];
+                }
+            }
+            // 用户刚点过「允许」：同一次点击被系统拆成几次 start、或者我们自己在重放，
+            // 都属于同一个决定，不能再弹第二个框。
+            if (Flow.isHot(strCaller, strTarget)) {
+                return decision;
+            }
+            String strAct = decision.act != null ? decision.act : activityOf(intent);
+            String strHost = decision.host != null ? decision.host : hostOf(intent);
+            if (Diag.first("ask-all:" + strCaller + ">" + strTarget + "@" + strAct)) {
+                Diag.log("ask-all: " + strCaller + " -> " + strTarget + " act=" + strAct
+                        + " 原来是 " + decision.reason);
+            }
+            return Decision.ask("ask-all", strTarget, strHost, strAct);
+        } catch (Throwable th) {
+            // 升级失败就当没开这个模式，绝不能让判定链崩掉
+            Fault.note(Fault.DECIDE, "ask-all", th);
+            return decision;
+        }
+    }
+
     private static Decision decideInner(Intent intent, int i, String str, int i2) {
+        return askAllUpgrade(decideCore(intent, i, str, i2), intent, i, str);
+    }
+
+    private static Decision decideCore(Intent intent, int i, String str, int i2) {
         Decision decisionBlock;
         Decision decisionCheckPayment;
         String[] strArrPackagesForUid;

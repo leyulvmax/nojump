@@ -75,7 +75,7 @@ public final class EngineFlowTest {
         targetAllowlist();
         shareAllowed();
         sameApp();
-        sameApp();
+        askAll();
         systemApp();
         logOnly();
         flowReuse();
@@ -193,6 +193,80 @@ public final class EngineFlowTest {
         expect("同应用规则压过广告页识别",
                 jumpTo("com.a", "com.bytedance.sdk.openadsdk.TTFullScreenVideoActivity"),
                 "com.a", rules, Decision.ALLOW, "inner-rule-allow");
+    }
+
+    /**
+     * 全部询问：本来静默放行的也要问一句 —— 这是「快速写规则」用的模式。
+     *
+     * <p>与增强模式的分界在第一条用例：增强模式只问「应用自己另起一个窗口」，
+     * 同应用普通翻页照旧放行；这里连翻页都问。同时要守住几条不该被模式盖掉的：
+     * 显式规则、黑名单、分享面板、桌面启动、刚批准过的那一跳。
+     */
+    private static void askAll() {
+        com.lyl.nojump.core.Flow.clearForTest();
+        Rules rules = new Rules();
+        rules.askAll = true;
+
+        expect("全部询问：同应用普通翻页也要问", jumpTo("com.a", "com.a.Main"), "com.a", rules,
+                Decision.ASK, "ask-all");
+        expect("全部询问：系统应用也要问", jumpTo("com.sys"), "com.a", rules,
+                Decision.ASK, "ask-all");
+
+        Rules targetList = new Rules();
+        targetList.askAll = true;
+        targetList.allowTargetPackages.add("com.b");
+        expect("全部询问：目标白名单也要问", jumpTo("com.b"), "com.a", targetList,
+                Decision.ASK, "ask-all");
+
+        Rules callerList = new Rules();
+        callerList.askAll = true;
+        callerList.allowCallerPackages.add("com.a");
+        expect("全部询问：来源白名单也要问", jumpTo("com.b"), "com.a", callerList,
+                Decision.ASK, "ask-all");
+
+        // 显式规则仍然说话：否则「在弹层里点允许并存成规则」会存完还问，等于死循环
+        Rules allowRule = new Rules();
+        allowRule.askAll = true;
+        allowRule.rules.add(new Rules.Rule("com.a", "com.b", "*", "*", true));
+        expect("全部询问：显式放行规则仍生效", jumpTo("com.b"), "com.a", allowRule,
+                Decision.ALLOW, "rule-allow");
+
+        Rules blockRule = new Rules();
+        blockRule.askAll = true;
+        blockRule.denyCallerPackages.add("com.a");
+        expect("全部询问：黑名单仍是拦截", jumpTo("com.b"), "com.a", blockRule,
+                Decision.BLOCK, "caller-blacklist");
+
+        Rules share = new Rules();
+        share.askAll = true;
+        Intent send = jumpTo("com.b");
+        send.setAction(Intent.ACTION_SEND);
+        expect("全部询问：分享面板不问", send, "com.a", share, Decision.ALLOW, "share");
+
+        expect("全部询问：桌面启动不问", jumpTo("com.b"), "com.miui.home", rules,
+                Decision.ALLOW, "launcher");
+
+        // 刚点过「允许」的那一跳不再问，否则我们自己的重放会被自己问第二次
+        Rules hot = new Rules();
+        hot.askAll = true;
+        com.lyl.nojump.core.Flow.clearForTest();
+        com.lyl.nojump.core.Flow.mark("com.a", "com.b");
+        expect("全部询问：刚批准的那一跳不重复问", jumpTo("com.b"), "com.a", hot,
+                Decision.ALLOW, "flow");
+        com.lyl.nojump.core.Flow.clearForTest();
+
+        // 仅记录优先：只记录的模式下不弹框，否则「只记录」名不副实
+        Rules logOnly = new Rules();
+        logOnly.askAll = true;
+        logOnly.logOnly = true;
+        expect("全部询问 + 仅记录：不弹框", jumpTo("com.a", "com.a.Main"), "com.a", logOnly,
+                Decision.ALLOW, "same-app");
+
+        // 页面类名要带出来，否则弹层里只能存「整个应用」，写规则就白开了
+        RuleStore.setForTest(rules);
+        Decision withAct = Engine.decide(jumpTo("com.a", "com.a.AdPage"), UID_CALLER, "com.a", 0);
+        check("com.a.AdPage".equals(withAct.act),
+                "全部询问的判定要带页面类名（实际 " + withAct.act + "）");
     }
 
     /** 系统应用默认放行（例外名单里的除外） */

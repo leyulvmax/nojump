@@ -69,6 +69,8 @@ public final class K {
     public static final String EXTRA_OP_APPBRAND = "aj.op_appbrand";
     /** 增强模式：应用在自己内部另起一个窗口时也问 */
     public static final String EXTRA_OP_ENHANCE = "aj.op_enhance";
+    /** 全部询问：默认放行的也问一句，用来快速写规则（临时工具） */
+    public static final String EXTRA_OP_ASKALL = "aj.op_askall";
 
     /** 诊断事件目录：events.jsonl（一行一条）+ meta.json（计数） */
     public static final String DIAG_DIR = "/data/system/appjump/diag";

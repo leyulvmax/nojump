@@ -86,6 +86,7 @@ public class MainActivity extends Activity {
     private Toggle extrasSwitch;
     private Toggle appBrandSwitch;
     private Toggle enhanceSwitch;
+    private Toggle askAllSwitch;
     private LinearLayout logBox;
     /** 记录页当前看哪一栏：0 = 其他应用，1 = 系统应用被自动放行的 */
     private int logBucket;
@@ -833,6 +834,29 @@ public class MainActivity extends Activity {
             }
         });
         linearLayout.addView(linearLayoutCardEx);
+
+        linearLayout.addView(UiKit.section(this, "临时工具"));
+        LinearLayout linearLayoutCardAsk = cardBox();
+        // 全部询问：跟增强模式不是一回事。
+        // 增强模式只在「应用自己另起一个窗口」时补问，跨应用默认策略一点不动；
+        // 这个模式反过来，把「本来要静默放行」的统统改成询问 —— 同应用翻页、系统应用、
+        // 两个白名单都算。定位是临时工具：顺着弹框点进去就能存规则，攒完关掉。
+        this.askAllSwitch = addSwitch(linearLayoutCardAsk, Glyph.SEARCH, "全部询问：什么跳转都问一句",
+                "本来要静默放行的也停下来问——应用内部翻页、系统应用、白名单都算。"
+                        + "用来快速给某个页面建规则：顺着弹框点进去，弹层里就能存成规则。"
+                        + "开着的时候应用里几乎每点一下都会弹，攒完规则记得关掉；"
+                        + "你存过的规则和黑名单照常优先，桌面启动、分享面板、支付往返不问",
+                this.rules.askAll, new Toggle.Listener() {
+                    @Override
+                    public void onChange(boolean z) {
+                        MainActivity.this.rules.askAll = z;
+                        RulesRepo.setAskAll(MainActivity.this, z);
+                        if (z) {
+                            toast("已开启全部询问，用来快速写规则；建完记得关掉");
+                        }
+                    }
+                });
+        linearLayout.addView(linearLayoutCardAsk);
 
         linearLayout.addView(UiKit.section(this, "名单"));
         LinearLayout linearLayoutCard2 = cardBox();
@@ -2759,6 +2783,9 @@ public class MainActivity extends Activity {
             this.appBrandSwitch.setChecked(this.rules.askAppBrand, false);
             if (this.enhanceSwitch != null) {
                 this.enhanceSwitch.setChecked(this.rules.enhance, false);
+            }
+            if (this.askAllSwitch != null) {
+                this.askAllSwitch.setChecked(this.rules.askAll, false);
             }
         }
         if (this.allowSub != null) {

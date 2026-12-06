@@ -72,6 +72,27 @@ public class Rules {
      * 所以默认关。
      */
     public boolean enhance = false;
+    /**
+     * 全部询问：把「默认放行」的跳转也全改成询问，用来快速写规则。
+     *
+     * 与 {@link #enhance} 不是一回事。增强模式只在「应用自己另起一个窗口」时补问，
+     * 跨应用那一套默认策略（系统应用放行、目标白名单、同应用翻页……）一个字都不动。
+     * 这个模式反过来：**只覆盖默认策略**，凡是本来要静默放行的，都停下来问一句 ——
+     * 包括同应用内部的普通翻页、目标是系统应用、目标在白名单里、来源在白名单里。
+     *
+     * 定位是「临时工具」而不是「日常模式」：开着的时候应用里几乎每点一下都会弹框，
+     * 顺着弹框点进去、在弹层里存成规则，攒完就关。默认关。
+     *
+     * 仍然不动的几类（问了等于卡死或断链，见 Engine.askAllUpgrade 的注释）：
+     * <ul>
+     *   <li>用户自己存的显式规则（页面级 / 包级 / 同应用）与黑名单 —— 他们比模式更具体；</li>
+     *   <li>桌面 → 应用、应用 → 桌面（否则每次开应用都要点一下）；</li>
+     *   <li>系统选择器、分享面板（这两处是用户自己在挑，改道会把链掐断）；</li>
+     *   <li>用户刚点过「允许」的那一跳及其重放、回程（否则自己问自己，无限循环）；</li>
+     *   <li>支付往返（钱的事不打断，链路断了会回「已取消」）。</li>
+     * </ul>
+     */
+    public boolean askAll = false;
     public int wxPayCmd = 5;
     public String wxPkg = "com.tencent.mm";
     public String aliPkg = "com.eg.android.AlipayGphone";
@@ -447,6 +468,7 @@ public class Rules {
             rulesDefaults.diag = true;
             rulesDefaults.askAppBrand = jSONObject.optBoolean("askAppBrand", true);
             rulesDefaults.enhance = jSONObject.optBoolean("enhance", false);
+            rulesDefaults.askAll = jSONObject.optBoolean("askAll", false);
             rulesDefaults.wxPayCmd = jSONObject.optInt("wxPayCmd", 5);
             rulesDefaults.wxPkg = jSONObject.optString("wxPkg", "com.tencent.mm");
             rulesDefaults.aliPkg = jSONObject.optString("aliPkg", "com.eg.android.AlipayGphone");
@@ -679,6 +701,7 @@ public class Rules {
             jSONObject.put("diag", this.diag);
             jSONObject.put("askAppBrand", this.askAppBrand);
             jSONObject.put("enhance", this.enhance);
+            jSONObject.put("askAll", this.askAll);
             jSONObject.put("wxPayCmd", this.wxPayCmd);
             jSONObject.put("wxPkg", this.wxPkg);
             jSONObject.put("aliPkg", this.aliPkg);
