@@ -1,0 +1,242 @@
+import com.lyl.nojump.core.Rules;
+import com.lyl.nojump.data.PackSpec;
+import com.lyl.nojump.data.RulesRemote;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 在线规则中心的纯逻辑：清单解析、路径拼接、打包（含"哪些规则进不了包"）。
+ *
+ * <p>不测网络，也不测 base64（那两样依赖 android.util.Base64 与真实 HTTP，
+ * 属于只能真机验的部分）。这里锁的是最容易悄悄坏掉的地方：
+ * 清单字段拿错、包 id 生成出非法路径、把一条非法规则塞进包导致整包被拒。
+ */
+public final class RulesRemoteTest {
+
+    private static int pass = 0;
+    private static int fail = 0;
+
+    private static void check(String name, boolean ok) {
+        if (ok) {
+            pass++;
+        } else {
+            fail++;
+            System.out.println("FAIL " + name);
+        }
+    }
+
+    private static void eq(String name, String expected, String actual) {
+        check(name + "（期望 " + expected + "，实际 " + actual + "）",
+                expected == null ? actual == null : expected.equals(actual));
+    }
+
+    public static void main(String[] args) {
+        testParseIndex();
+        testParseIndexBroken();
+        testJoinPath();
+        testSlug();
+        testToday();
+        testBuildPackFilters();
+        testBuildPackJsonParses();
+        testRepoFiles();
+
+        System.out.println("PASS " + pass + " / FAIL " + fail);
+        if (fail > 0) {
+            System.exit(1);
+        }
+    }
+
+    // ---------------- 清单 ----------------
+
+    private static void testParseIndex() {
+        String json = "{\"schema\":1,\"packs\":["
+                + "{\"id\":\"a\",\"name\":\"甲\",\"file\":\"packs/a.json\",\"version\":3,\"count\":7,"
+                + "\"updatedAt\":\"2026-12-08\",\"desc\":\"说明\"},"
+                + "{\"id\":\"b\",\"file\":\"packs/b.json\"}]}";
+        try {
+            RulesRemote.Index idx = RulesRemote.parseIndex(json);
+            eq("清单条数", "2", String.valueOf(idx.packs.size()));
+            RulesRemote.Entry a = idx.find("a");
+            check("按 id 能找回来", a != null);
+            eq("name 取到", "甲", a.name);
+            eq("file 取到", "packs/a.json", a.file);
+            eq("version 取到", "3", String.valueOf(a.version));
+            eq("count 取到", "7", String.valueOf(a.count));
+            check("副标题含条数与日期", a.subtitle().contains("7 条") && a.subtitle().contains("12/08"));
+            RulesRemote.Entry b = idx.find("b");
+            check("缺省字段有兜底", b != null && b.version == 1 && b.name.isEmpty());
+        } catch (Throwable th) {
+            check("正常清单不该抛：" + th, false);
+        }
+    }
+
+    private static void testParseIndexBroken() {
+        boolean threw = false;
+        try {
+            RulesRemote.parseIndex("{\"schema\":1}");
+        } catch (RulesRemote.RemoteException e) {
+            threw = true;
+        }
+        check("没有 packs 数组 -> 抛（不能拿半份清单误导用户）", threw);
+
+        threw = false;
+        try {
+            RulesRemote.parseIndex("不是 JSON");
+        } catch (RulesRemote.RemoteException e) {
+            threw = true;
+        }
+        check("不是 JSON -> 抛", threw);
+
+        try {
+            RulesRemote.Index idx = RulesRemote.parseIndex("{\"packs\":["
+                    + "{\"name\":\"缺 id\"},{\"id\":\"x\",\"file\":\"packs/x.json\"},"
+                    + "{\"id\":\"x\",\"file\":\"packs/x2.json\"}]}");
+            eq("缺 id/file 的条目跳过、同 id 只留一个", "1", String.valueOf(idx.packs.size()));
+            eq("同 id 保留先出现的", "packs/x.json", idx.find("x").file);
+        } catch (Throwable th) {
+            check("单条坏不该整体失败：" + th, false);
+        }
+    }
+
+    // ---------------- 路径 / id ----------------
+
+    private static void testJoinPath() {
+        eq("base 带斜杠", "https://a/b/index.json",
+                RulesRemote.joinPath("https://a/b/", "index.json"));
+        eq("base 不带斜杠", "https://a/b/index.json",
+                RulesRemote.joinPath("https://a/b", "index.json"));
+    }
+
+    private static void testSlug() {
+        eq("中文名给短哈希", "pack-" + Integer.toHexString("波点广告拦截".hashCode()),
+                RulesRemote.slug("波点广告拦截"));
+        eq("英文名转小写加连字符", "bodian-ads", RulesRemote.slug("Bodian Ads"));
+        check("空名有兜底", RulesRemote.slug("").length() > 0);
+        check("null 有兜底", RulesRemote.slug(null).equals("pack"));
+        String s = RulesRemote.slug("广告 拦截 Ad Block 2026 版");
+        check("id 只含 [a-z0-9-_]（仓库路径安全）：" + s, s.matches("[a-z0-9_-]+"));
+        check("id 不超长：" + s, s.length() <= 40);
+    }
+
+    private static void testToday() {
+        check("today() 是 yyyy-MM-dd：" + RulesRemote.today(),
+                RulesRemote.today().matches("\\d{4}-\\d{2}-\\d{2}"));
+    }
+
+    // ---------------- 打包 ----------------
+
+    private static void testBuildPackFilters() {
+        List<Rules.Rule> pool = new ArrayList<Rules.Rule>();
+        pool.add(rule("com.a", "com.b", "com.b.Main", false));           // 合法
+        pool.add(rule("com.a", "com.b", "*", false));                    // 整应用：拒
+        pool.add(rule("com.a", "com.b", "MainActivity", false));         // 简名：拒
+        pool.add(rule("com.a", "com.b", "com.b.*", false));              // 整段通配：收
+        pool.add(rule("com.a", "com.b", "com.b.Pay*", false));           // 半截通配：拒
+        pool.add(rule("com.a", "com.b", "com.b.Allow", true));           // 放行规则：拒
+        Rules.Rule host = rule("com.a", "com.b", "com.b.X", false);
+        host.host = "b.com";                                            // 按域名过滤：拒
+        pool.add(host);
+
+        RulesRemote.Built built = RulesRemote.buildPack("测试包", "我", "2026-12-08", pool);
+        eq("进包条数", "2", String.valueOf(built.accepted.size()));
+        eq("跳过条数", "5", String.valueOf(built.skipped.size()));
+        check("跳过原因里能看到「整应用」", joined(built.skipped).contains("整应用"));
+        check("跳过原因里能看到「缺包名」", joined(built.skipped).contains("缺包名"));
+        check("跳过原因里能看到「域名」", joined(built.skipped).contains("域名"));
+        check("跳过原因里能看到「放行」", joined(built.skipped).contains("放行"));
+        check("跳过原因里能看到「通配」", joined(built.skipped).contains("通配"));
+        check("跳过原因里能看到「通配」", joined(built.skipped).contains("通配"));
+        check("包正文非空", built.json.length() > 0);
+    }
+
+    private static void testBuildPackJsonParses() {
+        List<Rules.Rule> pool = new ArrayList<Rules.Rule>();
+        pool.add(rule("com.a", "com.b", "com.b.Main", false));
+        pool.add(rule("com.c", "com.d", "com.d.PayActivity", false));
+        RulesRemote.Built built = RulesRemote.buildPack("测试包", "我", "2026-12-08", pool);
+        try {
+            PackSpec.Parsed p = PackSpec.parseStrict(built.json);
+            eq("打出来的包能被严格解析器原样接受", "2", String.valueOf(p.accepted.size()));
+            eq("没有条目被拒", "0", String.valueOf(p.rejected.size()));
+            eq("allow 保持 false（包里只放拦截）", "false", String.valueOf(p.accepted.get(1).allow));
+        } catch (PackSpec.PackException pe) {
+            check("打出来的包必须能装回来：" + pe.code, false);
+        }
+
+        RulesRemote.Built none = RulesRemote.buildPack("空", "我", "2026-12-08",
+                new ArrayList<Rules.Rule>());
+        eq("空池子打不出包", "", none.json);
+    }
+
+    // ---------------- 仓库里真放着的文件 ----------------
+
+    private static void testRepoFiles() {
+        String idx = readFile("rules/index.json");
+        if (idx == null) {
+            System.out.println("SKIP 仓库里没有 rules/index.json（不在项目根目录跑？）");
+            return;
+        }
+        try {
+            RulesRemote.Index index = RulesRemote.parseIndex(idx);
+            check("仓库清单能解析、至少一个包", index.packs.size() >= 1);
+            for (int i = 0; i < index.packs.size(); i++) {
+                RulesRemote.Entry e = index.packs.get(i);
+                String pack = readFile("rules/" + e.file);
+                check("清单里的文件真的存在：" + e.file, pack != null);
+                if (pack == null) {
+                    continue;
+                }
+                try {
+                    PackSpec.Parsed p = PackSpec.parseStrict(pack);
+                    check("包 " + e.id + " 的条数与清单一致（清单 " + e.count + "，实际 "
+                            + p.accepted.size() + "）", p.accepted.size() == e.count);
+                } catch (PackSpec.PackException pe) {
+                    check("包 " + e.id + " 必须能被严格解析：" + pe.code, false);
+                }
+            }
+        } catch (Throwable th) {
+            check("仓库清单解析失败：" + th, false);
+        }
+    }
+
+    // ---------------- 工具 ----------------
+
+    private static Rules.Rule rule(String src, String dst, String act, boolean allow) {
+        return new Rules.Rule(src, dst, "*", act, allow);
+    }
+
+    private static String joined(List<String> list) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < list.size(); i++) {
+            sb.append(list.get(i)).append("；");
+        }
+        return sb.toString();
+    }
+
+    private static String readFile(String path) {
+        try {
+            java.io.File f = new java.io.File(path);
+            if (!f.isFile()) {
+                return null;
+            }
+            byte[] buf = new byte[(int) f.length()];
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            try {
+                int off = 0;
+                while (off < buf.length) {
+                    int n = in.read(buf, off, buf.length - off);
+                    if (n <= 0) {
+                        break;
+                    }
+                    off += n;
+                }
+            } finally {
+                in.close();
+            }
+            return new String(buf, "UTF-8");
+        } catch (Throwable th) {
+            return null;
+        }
+    }
+}

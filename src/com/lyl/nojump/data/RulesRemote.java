@@ -1,0 +1,773 @@
+package com.lyl.nojump.data;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import com.lyl.nojump.core.Rules;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.util.ArrayList;
+
+import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 在线规则中心：远端清单、包下载、上传。
+ *
+ * <p><b>仓库布局（GitHub 主仓库，Gitee 镜像）</b>
+ * <pre>
+ *   rules/index.json          清单：有哪些包、各自条数和更新时间
+ *   rules/packs/&lt;id&gt;.json     包本体（format=nojump-pack，与导入用同一个严格格式）
+ * </pre>
+ *
+ * <p><b>为什么拉取要问三个源</b>：实测目标机器上 raw.githubusercontent 会被解析到
+ * 127.0.0.1、cdn.jsdelivr 的 TLS 会被 reset，只有 Gitee 可达；反过来在别的网络下
+ * GitHub 又可能是唯一通的。所以三个源<b>并行</b>请求，谁先给出合法清单就用谁
+ * （{@code UpdateChecker} 早就是这么做的，同一套理由）。
+ *
+ * <p><b>上传走 GitHub Contents API</b>（一个 PUT 一个文件，自带提交记录）。这条路
+ * 需要两样东西：一个能写该仓库的 token，以及网络能连到 api.github.com。两样缺一样
+ * 都会明确失败 —— 失败时页面会给「复制包 JSON」的退路，不会把用户规则困在本地。
+ *
+ * <p>本类只做「取/放字节 + 解析清单」，<b>不判断包好不好</b>：包一律交给
+ * {@link PackSpec#parseStrict}，安装一律交给 {@link PackInstaller}。
+ */
+public final class RulesRemote {
+
+    /** 主仓库。改仓库只改这一行（Gitee 镜像地址见 BASES）。 */
+    private static final String REPO = "leyulvmax/nojump";
+    private static final String BRANCH = "main";
+    private static final String GITEE = "leyulvmax/appjump";
+
+    /** 仓库里放规则包的目录 */
+    public static final String DIR = "rules";
+    public static final String INDEX = DIR + "/index.json";
+
+    /** 清单/包的下载前缀，按顺序并行尝试 */
+    static final String[] BASES = {
+            "https://raw.githubusercontent.com/" + REPO + "/" + BRANCH + "/",
+            "https://cdn.jsdelivr.net/gh/" + REPO + "@" + BRANCH + "/",
+            "https://gitee.com/" + GITEE + "/raw/master/",
+    };
+
+    private static final String API = "https://api.github.com/repos/" + REPO + "/contents/";
+
+    /** 清单就几 KB；包上限 512 KB（与 PackSpec 一致），留点余量 */
+    private static final int MAX_INDEX_BYTES = 256 * 1024;
+    private static final int MAX_PACK_BYTES = 600 * 1024;
+
+    /** 三源并行时最多等这么久 */
+    private static final long SOURCE_WAIT_MS = 8000L;
+
+    /** 自填源存在这儿：空 = 只用默认三源 */
+    public static final String SP = "appjump_rules_center";
+    public static final String K_BASE = "base_url";
+
+    private RulesRemote() {
+    }
+
+    /**
+     * 实际要问的源，按优先级。
+     *
+     * <p>自填源排第一：填了它就意味着"我就想从这儿拿"，自动回退到默认三源是兜底；
+     * 没填就是默认三源并行（国内通常只有 Gitee 可达）。
+     */
+    public static String[] sources(Context ctx) {
+        java.util.List<String> list = new java.util.ArrayList<String>();
+        String custom = customBase(ctx);
+        if (custom.length() > 0) {
+            list.add(custom);
+        }
+        for (int i = 0; i < BASES.length; i++) {
+            list.add(BASES[i]);
+        }
+        return list.toArray(new String[list.size()]);
+    }
+
+    /** 用户自填的源（规范化成以 / 结尾）；没填返回空串 */
+    public static String customBase(Context ctx) {
+        if (ctx == null) {
+            return "";
+        }
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(SP, 0);
+            String b = sp.getString(K_BASE, "");
+            if (b == null) {
+                return "";
+            }
+            b = b.trim();
+            if (b.length() == 0) {
+                return "";
+            }
+            if (!b.endsWith("/")) {
+                b = b + "/";
+            }
+            return b;
+        } catch (Throwable th) {
+            return "";
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 模型
+    // ------------------------------------------------------------------
+
+    /** 清单里的一条。 */
+    public static final class Entry {
+        public String id = "";
+        public String name = "";
+        public String desc = "";
+        /** 仓库内相对 {@link #DIR} 的路径，例如 packs/bodian-ads.json */
+        public String file = "";
+        public int version = 1;
+        public int count = 0;
+        public String updatedAt = "";
+
+        public String subtitle() {
+            StringBuilder sb = new StringBuilder();
+            sb.append(count).append(" 条");
+            if (version > 1) {
+                sb.append(" · 第 ").append(version).append(" 版");
+            }
+            if (updatedAt != null && updatedAt.length() >= 10) {
+                sb.append(" · ").append(updatedAt.substring(5, 10).replace('-', '/'));
+            }
+            if (desc != null && desc.length() > 0) {
+                sb.append(" · ").append(desc);
+            }
+            return sb.toString();
+        }
+    }
+
+    /** 清单。 */
+    public static final class Index {
+        public final List<Entry> packs = new ArrayList<Entry>();
+        /** 这份清单是从哪个源拿到的（给页面显示，排查用） */
+        public String source = "";
+
+        public Entry find(String id) {
+            for (int i = 0; i < packs.size(); i++) {
+                if (packs.get(i).id.equals(id)) {
+                    return packs.get(i);
+                }
+            }
+            return null;
+        }
+    }
+
+    /** 远端出的错，带一句人话。 */
+    public static class RemoteException extends Exception {
+        public RemoteException(String message) {
+            super(message);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 拉取
+    // ------------------------------------------------------------------
+
+    /**
+     * 拉清单：三个源并行，谁先回一份能解析的就用谁。
+     *
+     * <p>并行而不是串行：raw.githubusercontent 被劫持到 127.0.0.1 时连一次要等到超时，
+     * 串行会让最坏情况变成「三个源各等一次」。
+     */
+    public static Index fetchIndex(Context ctx) throws RemoteException {
+        final String[] bases = sources(ctx);
+        final BlockingQueue<Object> q = new ArrayBlockingQueue<Object>(bases.length);
+        final StringBuilder fails = new StringBuilder();
+        for (int i = 0; i < bases.length; i++) {
+            final String base = bases[i];
+            Thread t = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Index idx = parseIndex(get(base + INDEX, MAX_INDEX_BYTES));
+                        idx.source = hostOf(base);
+                        q.offer(idx);
+                    } catch (Throwable th) {
+                        synchronized (fails) {
+                            if (fails.length() > 0) {
+                                fails.append("；");
+                            }
+                            fails.append(hostOf(base)).append(" ").append(brief(th));
+                        }
+                    }
+                }
+            }, "rules-index-" + i);
+            t.setDaemon(true);
+            t.start();
+        }
+        try {
+            Object got = q.poll(SOURCE_WAIT_MS, TimeUnit.MILLISECONDS);
+            if (got instanceof Index) {
+                return (Index) got;
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        throw new RemoteException("（" + fails + "）");
+    }
+
+    /**
+     * 取一个包（按清单里的相对路径）。同样多源回退，但这里是<b>串行</b>：
+     * 包有几百 KB，三个源同时下会白烧流量，而绝大多数情况下第一个就成。
+     */
+    public static String fetchPack(Context ctx, String relFile) throws RemoteException {
+        String[] bases = sources(ctx);
+        StringBuilder fails = new StringBuilder();
+        // 清单里的 file 允许写绝对地址：换 CDN、换对象存储都不用改客户端。
+        if (relFile.startsWith("http://") || relFile.startsWith("https://")) {
+            try {
+                return get(relFile, MAX_PACK_BYTES);
+            } catch (Throwable th) {
+                throw new RemoteException("包下载失败（" + brief(th) + "）");
+            }
+        }
+        for (int i = 0; i < bases.length; i++) {
+            String url = joinPath(bases[i], DIR + "/" + relFile);
+            try {
+                return get(url, MAX_PACK_BYTES);
+            } catch (Throwable th) {
+                if (fails.length() > 0) {
+                    fails.append("；");
+                }
+                fails.append(hostOf(bases[i])).append(" ").append(brief(th));
+            }
+        }
+        throw new RemoteException("包下载失败（" + fails + "）");
+    }
+
+    /** 把清单里的包下载 + 严格解析，返回可直接交给安装的 Parsed。 */
+    public static PackSpec.Parsed download(Context ctx, Entry e) throws RemoteException {
+        if (e == null || e.file == null || e.file.length() == 0) {
+            throw new RemoteException("清单里这条没有 file 字段");
+        }
+        String text = fetchPack(ctx, e.file);
+        try {
+            return PackSpec.parseStrict(text);
+        } catch (PackSpec.PackException pe) {
+            throw new RemoteException("包被拒：" + pe.code + "（" + pe.getMessage() + "）");
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 上传
+    // ------------------------------------------------------------------
+
+    /**
+     * 上传一个包，并把它登记进清单。两步的顺序是<b>先包后清单</b>：
+     * 清单指向一个不存在的文件比「文件在但没登记」糟得多。
+     *
+     * @param token GitHub token（需要 contents:write）
+     * @param meta  要登记的条目；{@code file} 由本方法填
+     * @param packJson 包正文（必须已经过 {@link PackSpec#parseStrict}）
+     * @return 提交后的简短说明
+     */
+    public static String upload(String token, Entry meta, String packJson) throws RemoteException {
+        if (token == null || token.trim().length() == 0) {
+            throw new RemoteException("没配 token（设置里填一个能写该仓库的 GitHub token）");
+        }
+        if (meta == null || meta.id == null || meta.id.length() == 0) {
+            throw new RemoteException("包 id 为空");
+        }
+        String token2 = token.trim();
+
+        // 1) 包本体：同名就覆盖（= 更新），GitHub 会自动带提交记录
+        String packPath = DIR + "/packs/" + meta.id + ".json";
+        meta.file = "packs/" + meta.id + ".json";
+        String oldSha = shaOf(token2, packPath);
+        put(token2, packPath, packJson, "规则包：" + safeName(meta) + " v" + meta.version, oldSha);
+
+        // 2) 清单：读回来合并（保留别人刚加的包），再用读到的 sha 写回
+        String idxPath = INDEX;
+        String idxSha = shaOf(token2, idxPath);
+        String idxText = null;
+        try {
+            idxText = getFile(token2, idxPath);
+        } catch (Throwable ignored) {
+            // 清单读不出来（但 sha 拿到了）：宁可停下来，也不要用空清单覆盖它
+            if (idxSha != null) {
+                throw new RemoteException("远端 index.json 读不到，为免覆盖已有清单，已中止");
+            }
+        }
+        Index index = new Index();
+        if (idxText != null && idxText.length() > 0) {
+            try {
+                index = parseIndex(idxText);
+            } catch (Throwable th) {
+                throw new RemoteException("远端 index.json 解析不了，先别覆盖它：" + brief(th));
+            }
+        }
+        putOrReplace(index, meta);
+        put(token2, idxPath, toJson(index), "索引：+" + safeName(meta), idxSha);
+
+        return "已上传 " + meta.id + "（" + meta.count + " 条）";
+    }
+
+    /** 清单里替换同 id 的条目（保留位置），没有就加到最前。 */
+    private static void putOrReplace(Index index, Entry entry) {
+        for (int i = 0; i < index.packs.size(); i++) {
+            if (index.packs.get(i).id.equals(entry.id)) {
+                index.packs.set(i, entry);
+                return;
+            }
+        }
+        index.packs.add(0, entry);
+    }
+
+    // ------------------------------------------------------------------
+    // 打包（把本机规则变成可上传的包）
+    // ------------------------------------------------------------------
+
+    /** 打包结果：能发的、被跳过的（带原因）。 */
+    public static final class Built {
+        public final List<Rules.Rule> accepted = new ArrayList<Rules.Rule>();
+        public final List<String> skipped = new ArrayList<String>();
+        public String json = "";
+    }
+
+    /**
+     * 把一批本机规则打成包。
+     *
+     * <p><b>用 {@link PackSpec} 自己筛，不另写一套判据</b>：一条规则能不能进包，
+     * 唯一的裁判是严格解析器。这里对每条规则单独打一个只有一条的包再解析，
+     * 通过了才留下 —— 于是"能上传"和"能装回来"永远是同一件事。
+     *
+     * <p>现实里最常见的被跳过原因是 {@code act = "*"}（整应用规则）：外部包
+     * 不接受整应用条目（§3.4 ERR_ACT_WHOLE_APP），这属于既定边界，不在这里放宽。
+     */
+    public static Built buildPack(String name, String author, String updated, List<Rules.Rule> rules) {
+        Built out = new Built();
+        if (rules == null) {
+            return out;
+        }
+        List<Rules.Rule> keep = new ArrayList<Rules.Rule>();
+        for (int i = 0; i < rules.size(); i++) {
+            Rules.Rule r = rules.get(i);
+            String why = whyNot(r);
+            if (why != null) {
+                out.skipped.add(describe(r) + "：" + why);
+                continue;
+            }
+            keep.add(r);
+            if (keep.size() >= PackSpec.MAX_RULES) {
+                out.skipped.add("超过 " + PackSpec.MAX_RULES + " 条上限，后面的没打包");
+                break;
+            }
+        }
+        out.accepted.addAll(keep);
+        if (!keep.isEmpty()) {
+            out.json = packJson(name, author, updated, keep);
+            // 整体再验一次：单条通过不代表整体通过（体积、字段总长是包级上限）
+            try {
+                PackSpec.Parsed p = PackSpec.parseStrict(out.json);
+                if (p.accepted.size() != keep.size()) {
+                    out.json = "";
+                    out.skipped.add("整包校验后条数不一致，已放弃打包");
+                }
+            } catch (PackSpec.PackException pe) {
+                out.json = "";
+                out.skipped.add("整包被拒：" + pe.code + "（" + pe.getMessage() + "）");
+            }
+        }
+        return out;
+    }
+
+    /** 单条能不能进包；返回 null 表示能，否则返回人话原因。 */
+    static String whyNot(Rules.Rule r) {
+        if (r == null) {
+            return "空条目";
+        }
+        try {
+            PackSpec.Parsed p = PackSpec.parseStrict(
+                    packJson("probe", "probe", "2026-01-01", one(r)));
+            if (p.accepted.size() == 1) {
+                return null;
+            }
+            // 单条被拒不是异常，错误码在 rejected 里 —— 别笼统写成"没接受"，
+            // 用户看到的必须是"为什么不能进包"，否则他只能一条条猜。
+            return p.rejected.isEmpty() ? "解析器没接受" : reasonOf(p.rejected.get(0).code);
+        } catch (PackSpec.PackException pe) {
+            return reasonOf(pe.code);
+        } catch (RuntimeException re) {
+            return brief(re);
+        }
+    }
+
+    /** 错误码 → 一句人话（只覆盖上传时真会遇到的几个）。 */
+    static String reasonOf(String code) {
+        if (PackSpec.ERR_ALLOW_TRUE.equals(code)) {
+            return "放行规则不能进包（包里只放拦截规则）";
+        }
+        if (PackSpec.ERR_ACT_WHOLE_APP.equals(code)) {
+            return "整应用规则（页面填 *）不能进包";
+        }
+        if (PackSpec.ERR_ACT_SIMPLE_NAME.equals(code)) {
+            return "页面只写了类名，缺包名";
+        }
+        if (PackSpec.ERR_ACT_LEAD_WILDCARD.equals(code)) {
+            return "页面通配符写在了开头";
+        }
+        if (PackSpec.ERR_HOST_NOT_WILDCARD.equals(code)) {
+            return "按域名过滤的规则不能进包";
+        }
+        if (PackSpec.ERR_SRC_WILDCARD.equals(code) || PackSpec.ERR_DST_WILDCARD.equals(code)) {
+            return "来源/目标必须是具体包名";
+        }
+        if (PackSpec.ERR_ACT_FORMAT.equals(code)) {
+            return "页面写法不合规（通配只支持 com.x.* 这种整段）";
+        }
+        if (PackSpec.ERR_ACT_FORMAT.equals(code)) {
+            return "页面写法不合规（通配只支持 com.x.* 这种整段）";
+        }
+        return code;
+    }
+
+    private static List<Rules.Rule> one(Rules.Rule r) {
+        List<Rules.Rule> list = new ArrayList<Rules.Rule>(1);
+        list.add(r);
+        return list;
+    }
+
+    /** 生成包正文（逐字段照抄，host 不归一 —— 归一了就和本机不是同一条规则了）。 */
+    static String packJson(String name, String author, String updated, List<Rules.Rule> rules) {
+        try {
+            JSONObject top = new JSONObject();
+            top.put("format", PackSpec.FORMAT);
+            top.put("schema", PackSpec.SCHEMA);
+            top.put("version", PackSpec.SUPPORTED_VERSION);
+            top.put("name", name == null ? "" : name);
+            top.put("author", author == null ? "" : author);
+            top.put("updated", updated == null ? "" : updated);
+            JSONArray arr = new JSONArray();
+            for (int i = 0; i < rules.size(); i++) {
+                Rules.Rule r = rules.get(i);
+                JSONObject o = new JSONObject();
+                o.put("src", r.src);
+                o.put("dst", r.dst);
+                o.put("host", r.host == null ? "*" : r.host);
+                o.put("act", r.act == null ? "*" : r.act);
+                o.put("allow", r.allow);
+                arr.put(o);
+            }
+            top.put("rules", arr);
+            return top.toString(2);
+        } catch (Throwable th) {
+            return "";
+        }
+    }
+
+    private static String describe(Rules.Rule r) {
+        return (r.src == null ? "?" : r.src) + " → " + (r.dst == null ? "?" : r.dst);
+    }
+
+    // ------------------------------------------------------------------
+    // 清单解析 / 序列化
+    // ------------------------------------------------------------------
+
+    /** 解析清单。整体结构错就抛（不能拿半份清单误导用户），单条错就跳过。 */
+    public static Index parseIndex(String text) throws RemoteException {
+        Index index = new Index();
+        JSONObject top;
+        try {
+            top = new JSONObject(text);
+        } catch (Throwable th) {
+            throw new RemoteException("清单不是 JSON");
+        }
+        JSONArray arr = top.optJSONArray("packs");
+        if (arr == null) {
+            throw new RemoteException("清单里没有 packs 数组");
+        }
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) {
+                continue;
+            }
+            Entry e = new Entry();
+            e.id = o.optString("id", "");
+            e.name = o.optString("name", "");
+            e.desc = o.optString("desc", "");
+            e.file = o.optString("file", "");
+            e.version = o.optInt("version", 1);
+            e.count = o.optInt("count", 0);
+            e.updatedAt = o.optString("updatedAt", "");
+            if (e.id.length() == 0 || e.file.length() == 0) {
+                continue;                       // 缺 id/file 的条目没法用，跳过而不是整体失败
+            }
+            if (index.find(e.id) != null) {
+                continue;                       // 同 id 重复：先出现的赢
+            }
+            index.packs.add(e);
+        }
+        return index;
+    }
+
+    private static String toJson(Index index) {
+        try {
+            JSONObject top = new JSONObject();
+            top.put("schema", 1);
+            top.put("updatedAt", today());
+            JSONArray arr = new JSONArray();
+            for (int i = 0; i < index.packs.size(); i++) {
+                Entry e = index.packs.get(i);
+                JSONObject o = new JSONObject();
+                o.put("id", e.id);
+                o.put("name", e.name);
+                o.put("desc", e.desc == null ? "" : e.desc);
+                o.put("file", e.file);
+                o.put("version", e.version);
+                o.put("count", e.count);
+                o.put("updatedAt", e.updatedAt);
+                arr.put(o);
+            }
+            top.put("packs", arr);
+            return top.toString(2);
+        } catch (Throwable th) {
+            return "{\"schema\":1,\"packs\":[]}";
+        }
+    }
+
+    /** 今天是哪天（yyyy-MM-dd）。包里的 updated 字段只认这个格式。 */
+    public static String today() {
+        java.text.SimpleDateFormat f =
+                new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US);
+        return f.format(new java.util.Date());
+    }
+
+    // ------------------------------------------------------------------
+    // HTTP
+    // ------------------------------------------------------------------
+
+    private static String get(String url, int maxBytes) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(6000);
+        c.setReadTimeout(10000);
+        c.setInstanceFollowRedirects(true);
+        c.setRequestMethod("GET");
+        c.setRequestProperty("User-Agent", "NoJump-RulesCenter");
+        try {
+            int code = c.getResponseCode();
+            if (code != 200) {
+                throw new IllegalStateException("HTTP " + code);
+            }
+            return read(c.getInputStream(), maxBytes);
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static String getFile(String token, String path) throws Exception {
+        HttpURLConnection c = open(token, "GET", path, null);
+        try {
+            int code = c.getResponseCode();
+            if (code == 404) {
+                return null;
+            }
+            if (code != 200) {
+                throw new IllegalStateException("HTTP " + code + " " + errBody(c));
+            }
+            String body = read(c.getInputStream(), MAX_INDEX_BYTES);
+            JSONObject o = new JSONObject(body);
+            return decode(o.optString("content", ""));
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static String shaOf(String token, String path) {
+        try {
+            HttpURLConnection c = open(token, "GET", path, null);
+            try {
+                if (c.getResponseCode() != 200) {
+                    return null;
+                }
+                JSONObject o = new JSONObject(read(c.getInputStream(), MAX_INDEX_BYTES));
+                return o.optString("sha", null);
+            } finally {
+                c.disconnect();
+            }
+        } catch (Throwable th) {
+            return null;
+        }
+    }
+
+    private static void put(String token, String path, String text, String message,
+                            String sha) throws RemoteException {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("message", message == null ? "更新规则" : message);
+            body.put("content", encode(text));
+            body.put("branch", BRANCH);
+            if (sha != null && sha.length() > 0) {
+                body.put("sha", sha);
+            }
+            HttpURLConnection c = open(token, "PUT", path, body.toString());
+            try {
+                int code = c.getResponseCode();
+                if (code != 200 && code != 201) {
+                    throw new RemoteException("写入失败 HTTP " + code + " " + errBody(c));
+                }
+            } finally {
+                c.disconnect();
+            }
+        } catch (RemoteException re) {
+            throw re;
+        } catch (Throwable th) {
+            throw new RemoteException("上传失败：" + brief(th));
+        }
+    }
+
+    /** 每个路径单独拼 —— 斜杠和中文都得自己管好，别指望 URL 构造器。 */
+    static String apiPath(String path) {
+        StringBuilder sb = new StringBuilder(API);
+        String[] seg = path.split("/");
+        for (int i = 0; i < seg.length; i++) {
+            if (i > 0) {
+                sb.append('/');
+            }
+            try {
+                sb.append(URLEncoder.encode(seg[i], "UTF-8").replace("+", "%20"));
+            } catch (Throwable th) {
+                sb.append(seg[i]);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static HttpURLConnection open(String token, String method, String path, String body)
+            throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(apiPath(path)).openConnection();
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(20000);
+        c.setRequestMethod(method);
+        c.setRequestProperty("Authorization", "Bearer " + token);
+        c.setRequestProperty("Accept", "application/vnd.github+json");
+        c.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+        c.setRequestProperty("User-Agent", "NoJump-RulesCenter");
+        if (body != null) {
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            byte[] bytes = body.getBytes("UTF-8");
+            c.setFixedLengthStreamingMode(bytes.length);
+            OutputStream out = c.getOutputStream();
+            try {
+                out.write(bytes);
+                out.flush();
+            } finally {
+                out.close();
+            }
+        }
+        return c;
+    }
+
+    private static String read(InputStream in, int maxBytes) throws Exception {
+        try {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream(8192);
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                bos.write(buf, 0, n);
+                if (bos.size() > maxBytes) {
+                    throw new IllegalStateException("响应过大");
+                }
+            }
+            return new String(bos.toByteArray(), "UTF-8");
+        } finally {
+            in.close();
+        }
+    }
+
+    private static String errBody(HttpURLConnection c) {
+        try {
+            InputStream in = c.getErrorStream();
+            return in == null ? "" : read(in, 4096).replace('\n', ' ');
+        } catch (Throwable th) {
+            return "";
+        }
+    }
+
+    /** base64（GitHub Contents API 要求） */
+    static String encode(String text) throws Exception {
+        return android.util.Base64.encodeToString(text.getBytes("UTF-8"),
+                android.util.Base64.NO_WRAP);
+    }
+
+    static String decode(String b64) throws Exception {
+        String clean = b64.replaceAll("\\s", "");
+        byte[] bytes = android.util.Base64.decode(clean, android.util.Base64.DEFAULT);
+        return new String(bytes, "UTF-8");
+    }
+
+    // ------------------------------------------------------------------
+    // 小工具
+    // ------------------------------------------------------------------
+
+    public static String joinPath(String base, String rel) {
+        if (base.endsWith("/")) {
+            return base + rel;
+        }
+        return base + "/" + rel;
+    }
+
+    /**
+     * 包 id：名称转 slug；含非 ASCII 时补短哈希，保证是合法的仓库路径。
+     *
+     * <p>放这里而不是 UI 里，是因为它是「仓库里那个文件名」的规则，属于数据层。
+     */
+    public static String slug(String name) {
+        if (name == null) {
+            return "pack";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < name.length() && sb.length() < 32; i++) {
+            char c = name.charAt(i);
+            if (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+                sb.append(Character.toLowerCase(c));
+            } else if (c == '-' || c == '_') {
+                sb.append(c);
+            } else if (c == ' ' && sb.length() > 0 && sb.charAt(sb.length() - 1) != '-') {
+                sb.append('-');
+            }
+        }
+        String base = sb.toString();
+        boolean ascii = true;
+        for (int i = 0; i < name.length(); i++) {
+            if (name.charAt(i) > 127) {
+                ascii = false;
+                break;
+            }
+        }
+        if (base.length() == 0 || !ascii) {
+            base = (base.length() == 0 ? "pack" : base) + "-" + Integer.toHexString(name.hashCode());
+        }
+        return base;
+    }
+
+    static String hostOf(String url) {
+        try {
+            return new URL(url).getHost();
+        } catch (Throwable th) {
+            return url;
+        }
+    }
+
+    private static String safeName(Entry e) {
+        return e.name == null || e.name.length() == 0 ? e.id : e.name;
+    }
+
+    private static String brief(Throwable th) {
+        String m = th.getMessage();
+        return th.getClass().getSimpleName() + (m == null ? "" : ":" + m);
+    }
+}

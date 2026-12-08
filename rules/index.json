@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "updatedAt": "2026-12-08",
+  "packs": [
+    {
+      "id": "bodian-ads",
+      "name": "波点广告拦截",
+      "desc": "拦掉波点跳到支付宝/微信/自家激励视频的广告页",
+      "file": "packs/bodian-ads.json",
+      "version": 1,
+      "count": 2,
+      "updatedAt": "2026-12-08"
+    }
+  ]
+}

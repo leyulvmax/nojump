@@ -1,10 +1,12 @@
 package com.lyl.nojump.ui;
 
 import android.app.Activity;
-import android.content.ClipData;
-import android.content.ClipboardManager;
-import android.content.Context;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.content.SharedPreferences;
+import android.text.InputType;
 import android.view.View;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -15,327 +17,525 @@ import com.lyl.nojump.core.Rules;
 import com.lyl.nojump.data.PackInstaller;
 import com.lyl.nojump.data.PackIoAndroid;
 import com.lyl.nojump.data.PackSpec;
+import com.lyl.nojump.data.PackStore;
+import com.lyl.nojump.data.RulesRemote;
 import com.lyl.nojump.data.RulesRepo;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * 规则中心（阶段 1 自检页）。
+ * 在线规则中心：拉取 + 上传。
  *
- * <p><b>这一版只做“看”，不做“装”</b>：从剪贴板读一段规则包 JSON，跑严格解析，
- * 再算出“如果安装会新增 / 重复 / 冲突 / 被拒各几条”，把每条的错误码列出来。
- * 它不写任何文件、不改镜像、不建队列 —— 所以随便点、随便试，不会动到现有规则。
+ * <p>页面就两块：上面是仓库里的包（点「拉取」装进本机，已装的显示「卸载」），
+ * 下面是把本机规则打包发回仓库。没有别的概念要学。
  *
- * <p>为什么不直接做安装：commit / uninstall / drain 还没写（见 PackInstaller 的文件头）。
- * 在没有事务与回滚的情况下让用户点“安装”，就是把用户规则置于无法恢复的状态。
- *
- * <p><b>必须是 SubPage，不能自己往 root 里塞裸 View</b>：这个包的清单是二进制重打包的，
- * 二级页都是同一棵 View 树里的子层。自己 removeAllViews 再 addView 会有两个后果 ——
- * ① 主界面被抹掉，退不回去；② 宿主 onBackPressed 认的是 SubPage（closeTop），
- * 认不出裸 View，于是直接 super.onBackPressed() 结束 Activity，看起来就是“退回桌面”。
- * 当时的 2.0.1 两个毛病（点返回 / 侧滑都掉到桌面）都是这一条造成的。
+ * <p>几条实现上的硬约束，都是从真机踩出来的：
+ * <ul>
+ *   <li><b>网络和装包全在后台线程</b>：一次装包要发 N 条 Intent + 一次 SYNC，UI 线程会 ANR。</li>
+ *   <li><b>必须是 SubPage</b>：这个包是二进制重打包的，二级页只能是同一棵 View 树里的子层；
+ *       自己往 root 里塞裸 View，宿主 onBackPressed 认不出（只认 closeTop），返回会直接退到桌面。</li>
+ *   <li><b>已装状态读 packs.json</b>，不用内存标记：重进页面要能反映真实状态。</li>
+ * </ul>
  */
 public final class RulesCenterPage {
 
-    /**
-     * 本页固定用这一个 packId。
-     *
-     * <p>规则包格式里没有 id 字段（§14.1），让用户手填一个 id 只会填错。固定成同一个，
-     * 于是"同一个入口再装一次"= 走更新路径（§5.4），不会每次都多出一个包。
-     */
-    private static final String PACK_ID = "local-self-test";
-    private static final String PACK_NAME = "规则中心自测包";
+    /** 上传 token 存这儿（只在本机 prefs 里，不上传、不进日志） */
+    private static final String SP = "appjump_rules_center";
+    private static final String K_TOKEN = "gh_token";
+    private static final String K_AUTHOR = "author";
 
     private RulesCenterPage() {
     }
 
-    /**
-     * 打开页面。
-     *
-     * @param act     宿主 Activity
-     * @param root    MainActivity 的内容容器
-     * @param iTop    顶部留白（状态栏 / 标题栏）
-     * @param iBottom 底部留白（导航栏）
-     */
-    public static void open(final Activity act, final FrameLayout root,
-                            final int iTop, final int iBottom) {
+    public static void open(Activity act, FrameLayout root, int iTop, int iBottom) {
         if (act == null || root == null) {
             return;
         }
+        new Page(act, SubPage.open(act, root, iTop, iBottom, "规则中心",
+                "从仓库拉包装进本机，或者把本机规则打包发上去。")).build();
+    }
 
-        final SubPage page = SubPage.open(act, root, iTop, iBottom, "规则中心",
-                "读一段规则包 JSON，看哪些条目会被接受。只读预览，不写文件。");
+    // ------------------------------------------------------------------
 
-        int iSide = UiKit.dp(act, 18.0f);
+    /** 一个页面实例。做成对象是因为清单/列表/结果区互相要刷，闭包写起来比字段更绕。 */
+    private static final class Page {
 
-        final ScrollView scroll = new ScrollView(act);
-        scroll.setFillViewport(true);
-        final LinearLayout box = UiKit.column(act);
-        box.setPadding(iSide, UiKit.dp(act, 10.0f), iSide, UiKit.dp(act, 18.0f));
-        scroll.addView(box, new FrameLayout.LayoutParams(-1, -2));
-        page.body().addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1.0f));
+        private final Activity act;
+        private final SubPage page;
+        private final TextView status;
+        private final TextView result;
+        private final TextView upload;
+        private final TextView tokenValue;
+        private final LinearLayout listCard;
 
-        final LinearLayout card = UiKit.column(act);
-        card.setBackground(UiKit.card(act, 18.0f));
-        card.setPadding(UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f),
-                UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f));
-        final TextView body = UiKit.text(act, hint(), 13.0f, UiKit.INK2, false);
-        body.setTextIsSelectable(true);
-        card.addView(body, new LinearLayout.LayoutParams(-1, -2));
-        box.addView(card, new LinearLayout.LayoutParams(-1, -2));
+        private boolean loading;
 
-        // 底部动作区：和页面一起滑入，不悬浮
-        LinearLayout foot = UiKit.column(act);
-        foot.setPadding(iSide, UiKit.dp(act, 8.0f), iSide, UiKit.dp(act, 14.0f));
+        Page(Activity act, SubPage page) {
+            this.act = act;
+            this.page = page;
+            this.status = UiKit.text(act, "", 12.5f, UiKit.INK3, false);
+            this.result = UiKit.text(act, "还没有操作。", 13.0f, UiKit.INK2, false);
+            this.upload = UiKit.button(act, "上传本机规则", false);
+            this.tokenValue = UiKit.text(act, tokenSummary(), 12.5f, UiKit.INK3, false);
+            this.listCard = UiKit.column(act);
+        }
 
-        TextView fromClip = UiKit.button(act, "读剪贴板里的包", true);
-        fromClip.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                String text = readClipboard(act);
-                if (text == null || text.trim().isEmpty()) {
-                    Toast.makeText(act, "剪贴板是空的", Toast.LENGTH_SHORT).show();
-                    return;
+        void build() {
+            int side = UiKit.dp(act, 18.0f);
+            ScrollView scroll = new ScrollView(act);
+            scroll.setFillViewport(true);
+            LinearLayout box = UiKit.column(act);
+            box.setPadding(side, UiKit.dp(act, 10.0f), side, UiKit.dp(act, 20.0f));
+            scroll.addView(box, new FrameLayout.LayoutParams(-1, -2));
+            page.body().addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1.0f));
+
+            result.setTextIsSelectable(true);
+            listCard.setBackground(UiKit.card(act, 18.0f));
+
+            box.addView(status, new LinearLayout.LayoutParams(-1, -2));
+
+            box.addView(UiKit.section(act, "仓库里的包"), new LinearLayout.LayoutParams(-1, -2));
+            box.addView(listCard, new LinearLayout.LayoutParams(-1, -2));
+
+            box.addView(UiKit.section(act, "上传"), new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout upCard = UiKit.column(act);
+            upCard.setBackground(UiKit.card(act, 18.0f));
+            upCard.setPadding(UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f),
+                    UiKit.dp(act, 16.0f), UiKit.dp(act, 4.0f));
+            upCard.addView(UiKit.text(act,
+                    "把本机规则打包成规则包，提交到仓库 rules/ 下，别人在列表里就能拉到。\n"
+                            + "整应用规则（页面填 *）、放行规则、按域名过滤的规则放不进包，会在结果里列出来。",
+                    12.5f, UiKit.INK3, false), new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout.LayoutParams upLp = new LinearLayout.LayoutParams(-1, -2);
+            upLp.topMargin = UiKit.dp(act, 14.0f);
+            upCard.addView(upload, upLp);
+            upCard.addView(UiKit.divider(act, 0.0f), top(14.0f));
+
+            LinearLayout tokenRow = UiKit.settingRow(act, 0, true, "GitHub token",
+                    "只存在本机，用来提交到仓库", tokenValue);
+            tokenRow.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    askToken();
                 }
-                body.setText(analyze(act, text));
-                scroll.scrollTo(0, 0);
-            }
-        });
-        foot.addView(fromClip, new LinearLayout.LayoutParams(-1, -2));
+            });
+            upCard.addView(tokenRow, new LinearLayout.LayoutParams(-1, -2));
 
-        final TextView install = UiKit.button(act, "安装到本机规则", false);
-        LinearLayout.LayoutParams lpInstall = new LinearLayout.LayoutParams(-1, -2);
-        lpInstall.topMargin = UiKit.dp(act, 10.0f);
-        install.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                installHere(act, body, scroll, install);
-            }
-        });
-        foot.addView(install, lpInstall);
+            // 下载源：默认三源自动回退；填了自建/局域网地址就优先问它。
+            // 有这一行，自建镜像和"先在自己家电脑上试一遍"都不用改代码。
+            final TextView sourceValue = UiKit.text(act, sourceSummary(), 12.5f, UiKit.INK3, false);
+            LinearLayout sourceRow = UiKit.settingRow(act, 0, true, "下载源",
+                    "默认 GitHub → jsDelivr → Gitee 自动回退", sourceValue);
+            sourceRow.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    askSource(sourceValue);
+                }
+            });
+            upCard.addView(sourceRow, new LinearLayout.LayoutParams(-1, -2));
+            box.addView(upCard, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView uninstall = UiKit.dangerButton(act, "卸载本页装的包");
-        LinearLayout.LayoutParams lpUn = new LinearLayout.LayoutParams(-1, -2);
-        lpUn.topMargin = UiKit.dp(act, 10.0f);
-        uninstall.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                uninstallHere(act, body, scroll, uninstall);
-            }
-        });
-        foot.addView(uninstall, lpUn);
-        page.body().addView(foot, new LinearLayout.LayoutParams(-1, -2));
-    }
+            box.addView(UiKit.section(act, "结果"), new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout resCard = UiKit.column(act);
+            resCard.setBackground(UiKit.card(act, 18.0f));
+            resCard.setPadding(UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f),
+                    UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f));
+            resCard.addView(result, new LinearLayout.LayoutParams(-1, -2));
+            box.addView(resCard, new LinearLayout.LayoutParams(-1, -2));
 
-    /**
-     * 安装：解析 -> 后台跑事务 -> 回主线程显示结果。
-     *
-     * <p>为什么必须开线程：drain 是同步阻塞的，一次要发 N 条 Intent 加一次 SYNC，
-     * 在 UI 线程跑会直接 ANR（§6.5.7 明确"不得在主线程调"）。
-     */
-    private static void installHere(final Activity act, final TextView body,
-                                    final ScrollView scroll, final TextView button) {
-        String text = readClipboard(act);
-        if (text == null || text.trim().isEmpty()) {
-            Toast.makeText(act, "剪贴板是空的", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        final PackSpec.Parsed parsed;
-        try {
-            parsed = PackSpec.parseStrict(text);
-        } catch (PackSpec.PackException e) {
-            body.setText("整包被拒：" + e.code + "\n\n" + e.getMessage()
-                    + "\n\n（整包级错误一条都不接受，所以没有安装。）");
-            scroll.scrollTo(0, 0);
-            return;
-        } catch (RuntimeException e) {
-            body.setText("解析失败：" + e.getClass().getSimpleName() + "\n" + e.getMessage());
-            return;
-        }
-        if (parsed.accepted.isEmpty()) {
-            Toast.makeText(act, "没有可安装的条目", Toast.LENGTH_SHORT).show();
-            return;
+            upload.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    askName();
+                }
+            });
+            page.action("刷新", UiKit.ACCENT, true, new Runnable() {
+                @Override
+                public void run() {
+                    refresh();
+                }
+            });
+
+            refresh();
         }
 
-        button.setEnabled(false);
-        body.setText("正在写入本机规则并逐条派发（" + parsed.accepted.size()
-                + " 条）…\n\n这一步会真的改 rules.json，别退出。");
-        scroll.scrollTo(0, 0);
+        // ---------------- 清单 ----------------
 
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                final PackInstaller.Result r = PackInstaller.install(
-                        new PackIoAndroid(act), parsed, PACK_ID, PACK_NAME, 1,
-                        PackInstaller.nowStamp());
-                act.runOnUiThread(new Runnable() {
+        void refresh() {
+            if (loading) {
+                return;
+            }
+            loading = true;
+            status.setText("正在取清单…");
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    RulesRemote.Index idx = null;
+                    String err = null;
+                    try {
+                        idx = RulesRemote.fetchIndex(act);
+                    } catch (Throwable th) {
+                        err = msg(th);
+                    }
+                    final RulesRemote.Index got = idx;
+                    final String failure = err;
+                    act.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            loading = false;
+                            if (got == null) {
+                                status.setText("清单取不到：" + failure);
+                                if (listCard.getChildCount() == 0) {
+                                    showHint("仓库连不上时，本机规则照样能用；这里只是拿不到别人的包。");
+                                }
+                                return;
+                            }
+                            render(got);
+                        }
+                    });
+                }
+            }, "rules-index").start();
+        }
+
+        void render(RulesRemote.Index idx) {
+            listCard.removeAllViews();
+            status.setText("共 " + idx.packs.size() + " 个包 · 来源 " + idx.source);
+            if (idx.packs.isEmpty()) {
+                showHint("仓库里还没有包。把本机规则上传一个，这里就会出现。");
+                return;
+            }
+            final PackStore.Store meta = installed();
+            for (int i = 0; i < idx.packs.size(); i++) {
+                final RulesRemote.Entry e = idx.packs.get(i);
+                if (i > 0) {
+                    listCard.addView(UiKit.divider(act, 16.0f));
+                }
+                final boolean installed = meta.find(e.id) != null;
+                final TextView btn = installed
+                        ? UiKit.pill(act, "卸载", UiKit.DANGER_SOFT, UiKit.DANGER)
+                        : UiKit.pill(act, "拉取", UiKit.ACCENT_SOFT, UiKit.ACCENT_INK);
+                LinearLayout row = UiKit.settingRow(act, 0, false,
+                        e.name.length() == 0 ? e.id : e.name, e.subtitle(), btn);
+                listCard.addView(row, new LinearLayout.LayoutParams(-1, -2));
+                btn.setOnClickListener(new View.OnClickListener() {
                     @Override
-                    public void run() {
-                        button.setEnabled(true);
-                        body.setText(renderResult(act, r));
-                        scroll.scrollTo(0, 0);
+                    public void onClick(View v) {
+                        v.setEnabled(false);
+                        if (installed) {
+                            btn.setText("卸载中");
+                            doUninstall(e, btn);
+                        } else {
+                            btn.setText("拉取中");
+                            doInstall(e, btn);
+                        }
                     }
                 });
             }
-        }, "pack-install").start();
-    }
+        }
 
-    /**
-     * 卸载本页装的那个包（packId 固定，见文件头）。同样必须开线程。
-     *
-     * <p>它会真的删规则 —— 但只删"仍满足 C1∧C2∧C3∧C4"的那些。用户改过 allow、改过分组、
-     * 或手动重建过的规则一律不动（§5.9 的 D1-D4）。
-     */
-    private static void uninstallHere(final Activity act, final TextView body,
-                                      final ScrollView scroll, final TextView button) {
-        button.setEnabled(false);
-        body.setText("正在卸载（只删仍然归属于该包的规则）…");
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                final PackInstaller.Result r = PackInstaller.uninstall(
-                        new PackIoAndroid(act), PACK_ID, PackInstaller.nowStamp());
-                act.runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        button.setEnabled(true);
-                        body.setText(renderResult(act, r));
-                        scroll.scrollTo(0, 0);
+        void showHint(String text) {
+            TextView tv = UiKit.text(act, text, 13.0f, UiKit.INK3, false);
+            tv.setPadding(UiKit.dp(act, 16.0f), UiKit.dp(act, 16.0f),
+                    UiKit.dp(act, 16.0f), UiKit.dp(act, 16.0f));
+            listCard.addView(tv, new LinearLayout.LayoutParams(-1, -2));
+        }
+
+        // ---------------- 拉取 / 卸载 ----------------
+
+        void doInstall(final RulesRemote.Entry e, final TextView btn) {
+            result.setText("正在下载「" + e.name + "」…");
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    String text;
+                    try {
+                        PackSpec.Parsed parsed = RulesRemote.download(act, e);
+                        if (parsed.accepted.isEmpty()) {
+                            text = "这个包里没有可用条目（全部被拒）。";
+                        } else {
+                            PackInstaller.Result r = PackInstaller.install(new PackIoAndroid(act),
+                                    parsed, e.id, e.name.length() == 0 ? e.id : e.name,
+                                    e.version <= 0 ? 1 : e.version, PackInstaller.nowStamp());
+                            text = "「" + e.name + "」" + describe(r)
+                                    + "\n接受 " + parsed.accepted.size() + " 条"
+                                    + (parsed.rejected.isEmpty() ? "" : "，拒绝 " + parsed.rejected.size() + " 条");
+                        }
+                    } catch (Throwable th) {
+                        text = "拉取失败：" + msg(th);
                     }
-                });
+                    finish(text, btn);
+                }
+            }, "rules-install").start();
+        }
+
+        void doUninstall(final RulesRemote.Entry e, final TextView btn) {
+            result.setText("正在卸载「" + e.name + "」…");
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    String text;
+                    try {
+                        PackInstaller.Result r = PackInstaller.uninstall(new PackIoAndroid(act),
+                                e.id, PackInstaller.nowStamp());
+                        text = "「" + e.name + "」" + describe(r);
+                    } catch (Throwable th) {
+                        text = "卸载失败：" + msg(th);
+                    }
+                    finish(text, btn);
+                }
+            }, "rules-uninstall").start();
+        }
+
+        void finish(final String text, final TextView btn) {
+            act.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    result.setText(text);
+                    btn.setEnabled(true);
+                    refresh();
+                }
+            });
+        }
+
+        // ---------------- 上传 ----------------
+
+        void askName() {
+            final EditText input = new EditText(act);
+            input.setHint("例如：波点广告拦截");
+            input.setSingleLine(true);
+            input.setTextSize(15.0f);
+            new AlertDialog.Builder(act)
+                    .setTitle("这个包叫什么")
+                    .setView(input)
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("打包", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface d, int which) {
+                            String name = input.getText() == null
+                                    ? "" : input.getText().toString().trim();
+                            if (name.length() == 0) {
+                                Toast.makeText(act, "名称不能为空", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            doUpload(name);
+                        }
+                    })
+                    .show();
+        }
+
+        void doUpload(final String name) {
+            final String token = token();
+            if (token.length() == 0) {
+                result.setText("先填 GitHub token（上面「GitHub token」那一行），"
+                        + "需要一个能写该仓库的 personal access token。");
+                return;
             }
-        }, "pack-uninstall").start();
+            upload.setEnabled(false);
+            result.setText("正在打包并上传…");
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    String text;
+                    try {
+                        Rules all = RulesRepo.load(act);
+                        List<Rules.Rule> pool = new ArrayList<Rules.Rule>(all.rules);
+                        RulesRemote.Built built = RulesRemote.buildPack(name, author(),
+                                RulesRemote.today(), pool);
+                        if (built.accepted.isEmpty() || built.json.length() == 0) {
+                            StringBuilder sb = new StringBuilder("没有可上传的规则。");
+                            appendSkipped(sb, built, 6);
+                            text = sb.toString();
+                        } else {
+                            RulesRemote.Entry e = new RulesRemote.Entry();
+                            e.id = RulesRemote.slug(name);
+                            e.name = name;
+                            e.desc = "";
+                            e.count = built.accepted.size();
+                            e.version = nextVersion(e.id);
+                            e.updatedAt = RulesRemote.today();
+                            StringBuilder sb = new StringBuilder(RulesRemote.upload(token, e, built.json));
+                            if (!built.skipped.isEmpty()) {
+                                sb.append("\n\n跳过 ").append(built.skipped.size()).append(" 条：");
+                                appendSkipped(sb, built, 4);
+                            }
+                            text = sb.toString();
+                        }
+                    } catch (Throwable th) {
+                        text = "上传失败：" + msg(th);
+                    }
+                    final String show = text;
+                    act.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            result.setText(show);
+                            upload.setEnabled(true);
+                        }
+                    });
+                }
+            }, "rules-upload").start();
+        }
+
+        void appendSkipped(StringBuilder sb, RulesRemote.Built built, int max) {
+            int n = Math.min(max, built.skipped.size());
+            for (int i = 0; i < n; i++) {
+                sb.append("\n· ").append(built.skipped.get(i));
+            }
+            if (built.skipped.size() > n) {
+                sb.append("\n· …还有 ").append(built.skipped.size() - n).append(" 条");
+            }
+        }
+
+        // ---------------- 状态 / 存储 ----------------
+
+        PackStore.Store installed() {
+            try {
+                return PackStore.fromJson(new PackIoAndroid(act).readMeta());
+            } catch (Throwable th) {
+                return new PackStore.Store();
+            }
+        }
+
+        /** 同名包再传一次算更新：版本号 +1 */
+        int nextVersion(String id) {
+            try {
+                PackStore.Pack p = installed().find(id);
+                return p == null ? 1 : p.packVersion + 1;
+            } catch (Throwable th) {
+                return 1;
+            }
+        }
+
+        SharedPreferences sp() {
+            return act.getSharedPreferences(SP, 0);
+        }
+
+        String token() {
+            return sp().getString(K_TOKEN, "");
+        }
+
+        String author() {
+            return sp().getString(K_AUTHOR, "");
+        }
+
+        String tokenSummary() {
+            String t = token();
+            if (t.length() == 0) {
+                return "未配置";
+            }
+            if (t.length() <= 10) {
+                return "已配置";
+            }
+            return "已配置（" + t.substring(0, 4) + "…" + t.substring(t.length() - 4) + "）";
+        }
+
+        String sourceSummary() {
+            String custom = RulesRemote.customBase(act);
+            if (custom.length() == 0) {
+                return "默认三源";
+            }
+            return custom;
+        }
+
+        void askSource(final TextView value) {
+            final EditText input = new EditText(act);
+            input.setSingleLine(true);
+            input.setHint("https://example.com/nojump/ （留空 = 默认三源）");
+            input.setText(RulesRemote.customBase(act));
+            new AlertDialog.Builder(act)
+                    .setTitle("下载源")
+                    .setMessage("填一个能访问到 rules/index.json 的前缀，例如自建镜像或局域网地址。"
+                            + "\n留空就只用默认三个源。")
+                    .setView(input)
+                    .setNegativeButton("取消", null)
+                    .setNeutralButton("恢复默认", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface d, int which) {
+                            sp().edit().remove(RulesRemote.K_BASE).apply();
+                            value.setText(sourceSummary());
+                            refresh();
+                        }
+                    })
+                    .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface d, int which) {
+                            String b = input.getText() == null
+                                    ? "" : input.getText().toString().trim();
+                            sp().edit().putString(RulesRemote.K_BASE, b).apply();
+                            value.setText(sourceSummary());
+                            refresh();
+                        }
+                    })
+                    .show();
+        }
+
+        void askToken() {
+            final EditText input = new EditText(act);
+            input.setSingleLine(true);
+            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            input.setHint("ghp_… 或 github_pat_…");
+            input.setText(token());
+            new AlertDialog.Builder(act)
+                    .setTitle("GitHub token")
+                    .setMessage("需要该仓库的 contents:write 权限。只保存在本机，不会发到别处。")
+                    .setView(input)
+                    .setNegativeButton("取消", null)
+                    .setNeutralButton("清空", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface d, int which) {
+                            sp().edit().remove(K_TOKEN).apply();
+                            tokenValue.setText(tokenSummary());
+                        }
+                    })
+                    .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface d, int which) {
+                            String t = input.getText() == null
+                                    ? "" : input.getText().toString().trim();
+                            sp().edit().putString(K_TOKEN, t).apply();
+                            tokenValue.setText(tokenSummary());
+                        }
+                    })
+                    .show();
+        }
+
+        LinearLayout.LayoutParams top(float dp) {
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+            p.topMargin = UiKit.dp(act, dp);
+            return p;
+        }
     }
 
-    /** 结果文案（§15.2 的展示口径：调用层就是调用层，别写成系统侧生效）。 */
-    private static String renderResult(Activity act, PackInstaller.Result r) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("结果：").append(r.code).append('\n');
-        if (r.seq > 0) {
-            sb.append("事务 seq：").append(r.seq).append('\n');
-        }
-        sb.append("本次新增 ").append(r.added).append(" 条，删除 ")
-                .append(r.removed).append(" 条\n");
-        if (r.note != null && r.note.length() > 0) {
-            sb.append("说明：").append(r.note).append('\n');
-        }
+    // ------------------------------------------------------------------
+    // 纯函数（单测覆盖）
+    // ------------------------------------------------------------------
 
+    /** 结果码 → 一句人话（§15.2 口径：调用层就是调用层） */
+    static String describe(PackInstaller.Result r) {
         if (PackInstaller.R_DISPATCH_ATTEMPTED.equals(r.code)) {
-            sb.append("\n本机规则已写入，DEL/ADD 与批尾 SYNC 都已按 seq 顺序调用过。\n")
-                    .append("注意：这只表示\"调用交出去了\"。system_server 是否接收、\n")
-                    .append("是否写盘、是否对拦截生效，本应用看不到（没有回执）。\n")
-                    .append("要确认生效，请用「诊断记录」看下一次跳转的决策。");
-        } else if (PackInstaller.R_QUEUED.equals(r.code)
-                || PackInstaller.R_APPLIED_AWAITING_BATCH.equals(r.code)
-                || PackInstaller.R_DISPATCH_PARTIAL.equals(r.code)
-                || PackInstaller.R_DISPATCH_STATE_PENDING.equals(r.code)) {
-            sb.append("\n指令还在队列里（QUEUED），下次启动或再操作一次会自动重放。\n")
-                    .append("DEL/ADD 是幂等的，重放不会重复生效。");
-        } else if (PackInstaller.R_NO_CHANGE.equals(r.code)) {
-            sb.append("\n这个包的内容已经全在镜像里，什么都没改。");
-        } else if (PackInstaller.R_LOCAL_ONLY.equals(r.code)) {
-            sb.append("\n只改了本机记录，没有需要派发的系统指令。");
-        } else if (PackInstaller.R_PACK_BUSY.equals(r.code)) {
-            sb.append("\n上一个操作还没收尾（txn 还在），等它结束再试。");
-        } else if (PackInstaller.R_ROLLED_BACK.equals(r.code)) {
-            sb.append("\n已经回到操作前的状态，规则没有变化。");
-        } else if (PackInstaller.R_ROLLBACK_FAILED.equals(r.code)) {
-            sb.append("\n回滚失败，规则可能处于中间状态 —— 不要继续操作，先导出备份。");
+            return "已装好 / 已派发（新增 " + r.added + " 条，删除 " + r.removed + " 条）";
         }
-        try {
-            Rules now = RulesRepo.load(act);
-            sb.append("\n\n当前镜像共 ").append(now.rules.size()).append(" 条规则。");
-        } catch (RuntimeException ignored) {
+        if (PackInstaller.R_LOCAL_ONLY.equals(r.code)) {
+            return "只改了本机记录，没有要发给系统的指令";
         }
-        return sb.toString();
+        if (PackInstaller.R_NO_CHANGE.equals(r.code)) {
+            return "内容没变化";
+        }
+        if (PackInstaller.R_QUEUED.equals(r.code)
+                || PackInstaller.R_APPLIED_AWAITING_BATCH.equals(r.code)) {
+            return "指令排队中，下次启动会自动重放";
+        }
+        if (PackInstaller.R_ROLLED_BACK.equals(r.code)) {
+            return "失败并已回滚，规则没变";
+        }
+        return r.code + (r.note == null || r.note.length() == 0 ? "" : "（" + r.note + "）");
     }
 
-    private static String readClipboard(Activity act) {
-        try {
-            ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm == null || !cm.hasPrimaryClip()) {
-                return null;
-            }
-            ClipData clip = cm.getPrimaryClip();
-            if (clip == null || clip.getItemCount() == 0) {
-                return null;
-            }
-            CharSequence cs = clip.getItemAt(0).coerceToText(act);
-            return cs == null ? null : cs.toString();
-        } catch (Exception e) {
-            return null;
+    private static String msg(Throwable th) {
+        String m = th.getMessage();
+        if (m == null || m.length() == 0) {
+            m = th.getClass().getSimpleName();
         }
-    }
-
-    /**
-     * 只解析 + 预览，不写盘。
-     *
-     * <p>文本里的任何失败都在这里被翻译成一句人话 + 错误码，页面不抛异常。
-     */
-    private static String analyze(Activity act, String text) {
-        StringBuilder sb = new StringBuilder();
-        PackSpec.Parsed parsed;
-        try {
-            parsed = PackSpec.parseStrict(text);
-        } catch (PackSpec.PackException e) {
-            return "整包被拒：" + e.code + "\n\n" + e.getMessage()
-                    + "\n\n（整包级错误：结构、版本、条数、体积。这类错误一条都不接受。）";
-        } catch (RuntimeException e) {
-            return "解析时出现意外错误：" + e.getClass().getSimpleName()
-                    + "\n" + e.getMessage();
-        }
-
-        sb.append("解析通过：version=").append(parsed.version)
-                .append("，接受 ").append(parsed.accepted.size())
-                .append(" 条，拒绝 ").append(parsed.rejected.size())
-                .append(" 条，写入形态含通配 ").append(parsed.wildcardCount).append(" 条\n");
-
-        if (!parsed.rejected.isEmpty()) {
-            sb.append("\n— 被拒条目 —\n");
-            for (int i = 0; i < parsed.rejected.size(); i++) {
-                PackSpec.Rejected r = parsed.rejected.get(i);
-                sb.append("#").append(r.index).append("  ").append(r.code);
-                if (r.act != null) {
-                    sb.append("  act=").append(r.act);
-                }
-                sb.append("\n");
-            }
-        }
-        if (!parsed.warnings.isEmpty()) {
-            sb.append("\n— 提示 —\n");
-            for (int i = 0; i < parsed.warnings.size(); i++) {
-                sb.append(parsed.warnings.get(i)).append("\n");
-            }
-        }
-
-        Rules mirror = RulesRepo.load(act);
-        PackInstaller.InstallPreview p = PackInstaller.preview(mirror, parsed);
-        sb.append("\n— 如果安装（预览，未写盘）—\n");
-        sb.append("会新增 ").append(p.willInstall.size()).append(" 条\n");
-        sb.append("已存在（重复） ").append(p.dup.size()).append(" 条\n");
-        sb.append("冲突（同 key 但放行/拦截相反） ").append(p.conflict.size()).append(" 条\n");
-        if (p.invalidSkipped > 0) {
-            sb.append("镜像里发现 ").append(p.invalidSkipped).append(" 条无效规则，已跳过\n");
-        }
-
-        if (!p.conflict.isEmpty()) {
-            sb.append("\n冲突明细（保留本机那条，不会被覆盖）：\n");
-            for (int i = 0; i < p.conflict.size(); i++) {
-                Rules.Rule r = p.conflict.get(i);
-                sb.append("  ").append(r.src).append(" → ").append(r.dst)
-                        .append("  ").append(r.act).append("\n");
-            }
-        }
-
-        sb.append("\n当前镜像共 ").append(mirror.rules.size()).append(" 条规则。\n");
-        sb.append("\n（本页只读：没有写任何文件，也没有建队列。）");
-        return sb.toString();
-    }
-
-    private static String hint() {
-        return "用法：\n"
-                + "1. 在任意地方复制一段规则包 JSON（format=nojump-pack，schema=1，version=8）；\n"
-                + "2. 点下面的「读剪贴板里的包」；\n"
-                + "3. 这里会显示：整包是否通过、每条被拒的错误码、以及“如果安装会新增/重复/冲突几条”。\n\n"
-                + "这一版只做只读预览，不会改动你现有的任何规则。\n"
-                + "安装/卸载/回滚需要事务与回滚机制，还没接进来。";
+        return m;
     }
 }

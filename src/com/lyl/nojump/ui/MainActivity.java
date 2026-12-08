@@ -953,7 +953,7 @@ public class MainActivity extends Activity {
         // 68dp 是让分隔线从文字起始处开始：跳过 18 的左边距 + 图标徽章与 14 的间距。
         // 写成 0 会横穿整卡，看起来像切了一刀；写成 18 会从图标中间起头。
         linearLayoutCardDiag.addView(UiKit.divider(this, 68.0f));
-        navCard(linearLayoutCardDiag, Glyph.PAGE, UiKit.ACCENT, "规则中心（自检）", "读一个规则包，看会被接受还是拒绝", new View.OnClickListener() {
+        navCard(linearLayoutCardDiag, Glyph.PAGE, UiKit.ACCENT, "规则中心", "拉取规则包，或把本机规则发上去", new View.OnClickListener() {
             @Override
             public void onClick(View view) {
                 RulesCenterPage.open(MainActivity.this, MainActivity.this.root,

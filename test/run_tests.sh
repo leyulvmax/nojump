@@ -92,6 +92,7 @@ HookFrameTest
 FlowTest
 ImportTest
 MirrorMergeTest
+RulesRemoteTest
 PackCondTest
 PackMetaTest
 PackPathTest

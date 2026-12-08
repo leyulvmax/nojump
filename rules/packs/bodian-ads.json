@@ -1,0 +1,24 @@
+{
+  "format": "nojump-pack",
+  "schema": 1,
+  "version": 8,
+  "name": "波点广告拦截",
+  "author": "NoJump 用户",
+  "updated": "2026-12-08",
+  "rules": [
+    {
+      "src": "cn.wenyu.bodian",
+      "dst": "com.eg.android.AlipayGphone",
+      "host": "*",
+      "act": "com.alipay.mobile.quinox.SchemeLauncherActivity",
+      "allow": false
+    },
+    {
+      "src": "cn.wenyu.bodian",
+      "dst": "com.tencent.mm",
+      "host": "*",
+      "act": "com.tencent.mm.ui.LauncherUI",
+      "allow": false
+    }
+  ]
+}
