@@ -91,6 +91,13 @@ com.lyl.nojump.core.HookCompatTest
 HookFrameTest
 FlowTest
 ImportTest
+MirrorMergeTest
+PackCondTest
+PackMetaTest
+PackPathTest
+PackSpecTest
+PackStoreTest
+PackTxnTest
 ReqCopyTest
 RuleAuditTest
 RuleTest

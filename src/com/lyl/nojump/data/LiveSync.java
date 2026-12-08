@@ -96,7 +96,11 @@ public final class LiveSync {
                     json = RootShell.read(K.RULES);
                 }
                 if (json != null && json.startsWith("{")) {
-                    RulesRepo.saveSnapshot(context, json);
+                    // 不能直接覆盖：系统侧那份是 Hook 用 Rules.toJson() 整份重写的，
+                    // 它不知道「包分组」（group = "pkg:<packId>"）和 disabledGroups，
+                    // 直接盖回来会把分组抹掉 —— 分组一没，包卸载的 C3 判据就永远不成立，
+                    // 规则装得进去却删不掉。这里只把 App 独有的字段合回来。
+                    RulesRepo.saveSnapshot(context, MirrorMerge.mergeWithLocal(context, json));
                     sysRuleMtime = remote[0];
                     changed = true;
                 }

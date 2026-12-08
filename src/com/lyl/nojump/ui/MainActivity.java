@@ -938,6 +938,8 @@ public class MainActivity extends Activity {
         linearLayout.addView(linearLayoutCard);
 
         linearLayout.addView(UiKit.section(this, "排查"));
+        // 同一分组的多个入口共用一张卡片，行间用 divider 分开 —— 与「规则备份」那张一致。
+        // 每行各建一个 cardBox 会变成两张独立圆角卡，视觉上像两个不相干的分组。
         LinearLayout linearLayoutCardDiag = cardBox();
         // 图标不能再用 LIST：refresh() 按图标认「规则」那一行，好把「已设置 N 条」写进它的
         // 副标题；诊断入口用同一个图标就会被顶掉，副标题变成「已设置 18 条」。
@@ -945,6 +947,16 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View view) {
                 DiagPage.open(MainActivity.this, MainActivity.this.root,
+                        MainActivity.this.insetTop, MainActivity.this.insetBottom);
+            }
+        });
+        // 68dp 是让分隔线从文字起始处开始：跳过 18 的左边距 + 图标徽章与 14 的间距。
+        // 写成 0 会横穿整卡，看起来像切了一刀；写成 18 会从图标中间起头。
+        linearLayoutCardDiag.addView(UiKit.divider(this, 68.0f));
+        navCard(linearLayoutCardDiag, Glyph.PAGE, UiKit.ACCENT, "规则中心（自检）", "读一个规则包，看会被接受还是拒绝", new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                RulesCenterPage.open(MainActivity.this, MainActivity.this.root,
                         MainActivity.this.insetTop, MainActivity.this.insetBottom);
             }
         });
