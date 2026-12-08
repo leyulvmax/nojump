@@ -110,7 +110,14 @@ public final class RulesCenterPage {
             LinearLayout.LayoutParams upLp = new LinearLayout.LayoutParams(-1, -2);
             upLp.topMargin = UiKit.dp(act, 14.0f);
             upCard.addView(upload, upLp);
-            upCard.addView(UiKit.divider(act, 0.0f), top(14.0f));
+            // 分隔线自己的 LayoutParams 是 (MATCH_PARENT, 0.7dp)，这里不能再塞一个
+            // WRAP_CONTENT 的进去 —— 一条没有内在高度的 View 在 ScrollView 里会被量成
+            // 上千像素，把整张卡片撑满一屏。要给间距就用 topMargin，别动高度。
+            View div = UiKit.divider(act, 0.0f);
+            LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                    -1, Math.max(1, UiKit.dp(act, 0.7f)));
+            divLp.topMargin = UiKit.dp(act, 14.0f);
+            upCard.addView(div, divLp);
 
             LinearLayout tokenRow = UiKit.settingRow(act, 0, true, "GitHub token",
                     "只存在本机，用来提交到仓库", tokenValue);
@@ -125,6 +132,11 @@ public final class RulesCenterPage {
             // 下载源：默认三源自动回退；填了自建/局域网地址就优先问它。
             // 有这一行，自建镜像和"先在自己家电脑上试一遍"都不用改代码。
             final TextView sourceValue = UiKit.text(act, sourceSummary(), 12.5f, UiKit.INK3, false);
+            // 自定义源可能很长：一行、末尾省略，否则它会把整行撑高（真机上见过一次
+            // 输入法把一长串塞进来，卡片被拉成一屏多高）。
+            sourceValue.setSingleLine(true);
+            sourceValue.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            sourceValue.setMaxWidth(UiKit.dp(act, 150.0f));
             LinearLayout sourceRow = UiKit.settingRow(act, 0, true, "下载源",
                     "默认 GitHub → jsDelivr → Gitee 自动回退", sourceValue);
             sourceRow.setOnClickListener(new View.OnClickListener() {
@@ -257,7 +269,7 @@ public final class RulesCenterPage {
                             PackInstaller.Result r = PackInstaller.install(new PackIoAndroid(act),
                                     parsed, e.id, e.name.length() == 0 ? e.id : e.name,
                                     e.version <= 0 ? 1 : e.version, PackInstaller.nowStamp());
-                            text = "「" + e.name + "」" + describe(r)
+                            text = "「" + e.name + "」" + describe(r, false)
                                     + "\n接受 " + parsed.accepted.size() + " 条"
                                     + (parsed.rejected.isEmpty() ? "" : "，拒绝 " + parsed.rejected.size() + " 条");
                         }
@@ -278,7 +290,7 @@ public final class RulesCenterPage {
                     try {
                         PackInstaller.Result r = PackInstaller.uninstall(new PackIoAndroid(act),
                                 e.id, PackInstaller.nowStamp());
-                        text = "「" + e.name + "」" + describe(r);
+                        text = "「" + e.name + "」" + describe(r, true);
                     } catch (Throwable th) {
                         text = "卸载失败：" + msg(th);
                     }
@@ -429,12 +441,17 @@ public final class RulesCenterPage {
             return "已配置（" + t.substring(0, 4) + "…" + t.substring(t.length() - 4) + "）";
         }
 
+        /** 只显示主机名：完整 URL 太长，行里放不下，也会被误读成"当前生效的完整地址" */
         String sourceSummary() {
             String custom = RulesRemote.customBase(act);
             if (custom.length() == 0) {
                 return "默认三源";
             }
-            return custom;
+            try {
+                return new java.net.URL(custom).getHost();
+            } catch (Throwable th) {
+                return "自定义";
+            }
         }
 
         void askSource(final TextView value) {
@@ -511,9 +528,10 @@ public final class RulesCenterPage {
     // ------------------------------------------------------------------
 
     /** 结果码 → 一句人话（§15.2 口径：调用层就是调用层） */
-    static String describe(PackInstaller.Result r) {
+    static String describe(PackInstaller.Result r, boolean uninstall) {
         if (PackInstaller.R_DISPATCH_ATTEMPTED.equals(r.code)) {
-            return "已装好 / 已派发（新增 " + r.added + " 条，删除 " + r.removed + " 条）";
+            return (uninstall ? "已卸载" : "已装好") + " / 已派发（新增 " + r.added
+                    + " 条，删除 " + r.removed + " 条）";
         }
         if (PackInstaller.R_LOCAL_ONLY.equals(r.code)) {
             return "只改了本机记录，没有要发给系统的指令";

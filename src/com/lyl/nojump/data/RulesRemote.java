@@ -109,6 +109,12 @@ public final class RulesRemote {
             if (b.length() == 0) {
                 return "";
             }
+            // 只认 http(s)：输入法/手滑塞进来的任何别的东西（中文字符串、缺协议的域名）
+            // 都当"没填"。否则一个坏值会让列表永远取不到，而界面上又看不出原因。
+            String lower = b.toLowerCase(java.util.Locale.US);
+            if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+                return "";
+            }
             if (!b.endsWith("/")) {
                 b = b + "/";
             }
@@ -183,6 +189,10 @@ public final class RulesRemote {
      * 串行会让最坏情况变成「三个源各等一次」。
      */
     public static Index fetchIndex(Context ctx) throws RemoteException {
+        // 带一个时间戳查询串：清单只有 1 KB，但 CDN 会把 @main 缓存几分钟到几小时，
+        // 用户刚上传完点刷新看不到自己的包最容易让人以为"没传上去"。
+        // 加参数等于换一个缓存 key —— 代价是一次真正的回源，可以接受。
+        String bust = "?t=" + (System.currentTimeMillis() / 1000L);
         final String[] bases = sources(ctx);
         final BlockingQueue<Object> q = new ArrayBlockingQueue<Object>(bases.length);
         final StringBuilder fails = new StringBuilder();
@@ -192,7 +202,7 @@ public final class RulesRemote {
                 @Override
                 public void run() {
                     try {
-                        Index idx = parseIndex(get(base + INDEX, MAX_INDEX_BYTES));
+                        Index idx = parseIndex(get(base + INDEX + bust, MAX_INDEX_BYTES));
                         idx.source = hostOf(base);
                         q.offer(idx);
                     } catch (Throwable th) {
