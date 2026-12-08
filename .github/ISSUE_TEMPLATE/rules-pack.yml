@@ -1,0 +1,55 @@
+name: 提交规则包
+description: 把你整理好的规则包提交到规则中心（维护者合并后会出现在「规则中心」列表里）
+title: "规则包："
+labels: ["rules-pack"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请确认：这些规则是**拦截**（不是放行），并且不包含你自己的隐私信息。
+        机器会自动校验格式并把包放到 `rules/packs/` 下开一个 PR，维护者看一眼就能合并。
+
+        > 直接用 App 更省事：设置 → 规则中心 → 「提交给别人合并（不需要写权限）」，
+        > 它会自动把包复制到剪贴板并打开本页。
+
+  - type: input
+    id: pack_name
+    attributes:
+      label: 包名
+      description: 会显示在列表里，尽量短（例如「波点广告拦截」）
+      placeholder: 波点广告拦截
+    validations:
+      required: true
+
+  - type: textarea
+    id: pack_body
+    attributes:
+      label: 包内容
+      description: 把 App 复制的 JSON 原样粘贴进来（以 `{` 开头、`}` 结尾的那一整段）
+      render: json
+      placeholder: |
+        {
+          "format": "nojump-pack",
+          "schema": 1,
+          "version": 8,
+          "rules": [ ... ]
+        }
+    validations:
+      required: true
+
+  - type: input
+    id: note
+    attributes:
+      label: 说明（可选）
+      description: 这些规则拦的是什么、怎么测出来的
+      placeholder: 拦住波点开屏跳到支付宝/微信的那几个页面
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 这些规则来自我自己的排查，不含他人隐私
+          required: true
+        - label: 我理解合并后所有人都会看到这个包
+          required: true

@@ -69,6 +69,10 @@ public final class RulesRemote {
     /** 三源并行时最多等这么久 */
     private static final long SOURCE_WAIT_MS = 8000L;
 
+    /** 没有写权限的人走这条路：提 Issue，由维护者/机器人合并 */
+    public static final String ISSUE_URL =
+            "https://github.com/" + REPO + "/issues/new?template=rules-pack.yml";
+
     /** 自填源存在这儿：空 = 只用默认三源 */
     public static final String SP = "appjump_rules_center";
     public static final String K_BASE = "base_url";
@@ -323,6 +327,21 @@ public final class RulesRemote {
         put(token2, idxPath, toJson(index), "索引：+" + safeName(meta), idxSha);
 
         return "已上传 " + meta.id + "（" + meta.count + " 条）";
+    }
+
+    /**
+     * 给「提交给别人合并」用的 Issue 链接。
+     *
+     * <p>为什么不直接把包塞进 URL：GitHub 的 URL 长度上限很紧（几 KB），而包可以到 512 KB；
+     * 所以包走剪贴板，链接只带标题和模板。
+     */
+    public static String issueUrl(String name) {
+        String title = "规则包：" + (name == null ? "" : name);
+        try {
+            return ISSUE_URL + "&title=" + java.net.URLEncoder.encode(title, "UTF-8");
+        } catch (Throwable th) {
+            return ISSUE_URL;
+        }
     }
 
     /** 清单里替换同 id 的条目（保留位置），没有就加到最前。 */

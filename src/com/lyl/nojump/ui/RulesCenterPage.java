@@ -2,7 +2,12 @@ package com.lyl.nojump.ui;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.DialogInterface;
+import android.content.Intent;
+import android.net.Uri;
 import android.content.SharedPreferences;
 import android.text.InputType;
 import android.view.View;
@@ -110,6 +115,20 @@ public final class RulesCenterPage {
             LinearLayout.LayoutParams upLp = new LinearLayout.LayoutParams(-1, -2);
             upLp.topMargin = UiKit.dp(act, 14.0f);
             upCard.addView(upload, upLp);
+
+            // 没有写权限的人（绝大多数）走这条：包进剪贴板，打开 Issue 表单，粘贴提交。
+            // 不给 token 就传不了 —— 那等于要求每个用户都是仓库协作者，不现实。
+            final TextView submit = UiKit.button(act, "提交给别人合并（不需要写权限）", false);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
+            subLp.topMargin = UiKit.dp(act, 10.0f);
+            upCard.addView(submit, subLp);
+            submit.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    askName(true);
+                }
+            });
+
             // 分隔线自己的 LayoutParams 是 (MATCH_PARENT, 0.7dp)，这里不能再塞一个
             // WRAP_CONTENT 的进去 —— 一条没有内在高度的 View 在 ScrollView 里会被量成
             // 上千像素，把整张卡片撑满一屏。要给间距就用 topMargin，别动高度。
@@ -159,7 +178,7 @@ public final class RulesCenterPage {
             upload.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    askName();
+                    askName(false);
                 }
             });
             page.action("刷新", UiKit.ACCENT, true, new Runnable() {
@@ -312,7 +331,7 @@ public final class RulesCenterPage {
 
         // ---------------- 上传 ----------------
 
-        void askName() {
+        void askName(final boolean submitMode) {
             final EditText input = new EditText(act);
             input.setHint("例如：波点广告拦截");
             input.setSingleLine(true);
@@ -330,7 +349,11 @@ public final class RulesCenterPage {
                                 Toast.makeText(act, "名称不能为空", Toast.LENGTH_SHORT).show();
                                 return;
                             }
-                            doUpload(name);
+                            if (submitMode) {
+                                doSubmit(name);
+                            } else {
+                                doUpload(name);
+                            }
                         }
                     })
                     .show();
@@ -386,6 +409,64 @@ public final class RulesCenterPage {
                     });
                 }
             }, "rules-upload").start();
+        }
+
+        /**
+         * 没有写权限的通道：打包 → 复制到剪贴板 → 打开 Issue 表单，让人自己粘贴提交。
+         *
+         * <p>为什么要复制而不是自动填：包可能有几十 KB，URL 装不下；而 GitHub 的
+         * Issue 表单又没法预填正文。剪贴板 + 一个空表单是这个约束下最短的路径。
+         * 合并端由仓库里的 Action 校验后开 PR，维护者点一下合并 —— 不直接合 main，
+         * 免得有人往所有人的规则里塞东西。
+         */
+        void doSubmit(final String name) {
+            result.setText("正在打包…");
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    String text;
+                    String pack = null;
+                    try {
+                        Rules all = RulesRepo.load(act);
+                        RulesRemote.Built built = RulesRemote.buildPack(name, author(),
+                                RulesRemote.today(), new ArrayList<Rules.Rule>(all.rules));
+                        if (built.accepted.isEmpty() || built.json.length() == 0) {
+                            StringBuilder sb = new StringBuilder("没有可提交的规则。");
+                            appendSkipped(sb, built, 6);
+                            text = sb.toString();
+                        } else {
+                            pack = built.json;
+                            StringBuilder sb = new StringBuilder();
+                            sb.append("包（").append(built.accepted.size())
+                                    .append(" 条）已复制到剪贴板。\n\n")
+                                    .append("1. 在打开的页面里粘贴到「包内容」一栏\n")
+                                    .append("2. 填一下包名，提交 Issue\n")
+                                    .append("3. 维护者合并后，列表里就会出现\n\n")
+                                    .append("（如果你自己就是仓库协作者，直接用上面的「上传本机规则」更快）");
+                            if (!built.skipped.isEmpty()) {
+                                sb.append("\n\n跳过 ").append(built.skipped.size()).append(" 条：");
+                                appendSkipped(sb, built, 4);
+                            }
+                            text = sb.toString();
+                        }
+                    } catch (Throwable th) {
+                        text = "打包失败：" + msg(th);
+                    }
+                    final String show = text;
+                    final String payload = pack;
+                    final String title = name;
+                    act.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            result.setText(show);
+                            if (payload != null) {
+                                copy(payload);
+                                openIssue(title);
+                            }
+                        }
+                    });
+                }
+            }, "rules-submit").start();
         }
 
         void appendSkipped(StringBuilder sb, RulesRemote.Built built, int max) {
@@ -514,6 +595,26 @@ public final class RulesCenterPage {
                         }
                     })
                     .show();
+        }
+
+        void copy(String text) {
+            try {
+                ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("nojump-pack", text));
+                }
+            } catch (Throwable th) {
+                result.setText(result.getText() + "\n\n（复制到剪贴板失败，请手动导出包文件）");
+            }
+        }
+
+        void openIssue(String name) {
+            try {
+                act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(RulesRemote.issueUrl(name))));
+            } catch (Throwable th) {
+                result.setText(result.getText() + "\n\n（打不开浏览器，请手动访问 "
+                        + RulesRemote.ISSUE_URL + "）");
+            }
         }
 
         LinearLayout.LayoutParams top(float dp) {
