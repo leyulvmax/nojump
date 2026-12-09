@@ -101,8 +101,8 @@ public final class GitHubLoginPage {
                 buildFlow(box);
             }
 
-            box.addView(UiKit.section(act, "关于权限"), lp(18.0f));
-            box.addView(noteCard(), new LinearLayout.LayoutParams(-1, -2));
+            box.addView(UiKit.section(act, "如何操作"), lp(18.0f));
+            box.addView(howToCard(), new LinearLayout.LayoutParams(-1, -2));
         }
 
         // ---------------- 三种状态 ----------------
@@ -252,12 +252,46 @@ public final class GitHubLoginPage {
             startFlow();
         }
 
-        View noteCard() {
+        /**
+         * 「下一步该点哪儿」写成人话。
+         *
+         * <p>这一块以前是权限声明（public_repo 能干什么、token 存在哪）。读完知道风险，
+         * 却不知道手该往哪放 —— 可这个页面本身就是操作台：没配置时有输入框，配置了有
+         * 验证码，登录完要回规则中心。三种状态各自只要三步，所以按状态分开写，
+         * token 的去留压成已登录时的一行小字，不再单独占一节。
+         */
+        View howToCard() {
             LinearLayout card = card();
-            card.addView(small("建 Issue 需要 public_repo，这是 GitHub 给出的最小权限 —— 但它等于"
-                    + "「能往你名下所有公开仓库写 issue」。token 不上传、不进日志，随时可以在这里退出登录。"),
-                    new LinearLayout.LayoutParams(-1, -2));
+            if (GitHubAuth.loggedIn(act)) {
+                step(card, "1", "关掉这一页，回规则中心点「打包并提交」。", 0);
+                step(card, "2", "勾要分享的规则、起个名字，然后等它自己提交。", 8);
+                step(card, "3", "不用盯着：收录后列表里自己会出现，约十几秒到一分钟。", 8);
+                card.addView(small("换账号或收回权限点上面的「退出登录」；彻底撤销去 GitHub 的"
+                        + " Authorized OAuth Apps。token 只存这台手机，不上传。"), lp(12.0f));
+            } else if (GitHubAuth.clientId(act).length() == 0) {
+                step(card, "1", "点下面的「去 GitHub 创建 OAuth App」：名字随便，回调地址填 http://localhost。", 0);
+                step(card, "2", "建好后进它的设置，勾上 Enable Device Flow（不勾会一直拿不到码）。", 8);
+                step(card, "3", "复制它的 Client ID，粘到上面的输入框，点「保存并开始登录」。", 8);
+            } else {
+                step(card, "1", "点「打开 GitHub 授权页」，没登录过 GitHub 的话先登录。", 0);
+                step(card, "2", "把上面那 8 位码输进去，Continue → Authorize。", 8);
+                step(card, "3", "回这一页等状态变成「已登录」；码过期就点「重新获取验证码」。", 8);
+            }
             return card;
+        }
+
+        /** 一步一行：号码用强调色，说明用小字，两列顶对齐（长句换行时不会歪） */
+        void step(LinearLayout card, String no, String text, float top) {
+            LinearLayout row = UiKit.row(act);
+            row.setGravity(android.view.Gravity.TOP);
+            TextView n = UiKit.text(act, no, 11.5f, UiKit.ACCENT_INK, true);
+            n.setMinWidth(UiKit.dp(act, 20.0f));
+            row.addView(n, new LinearLayout.LayoutParams(-2, -2));
+            TextView t = UiKit.text(act, text, 12.5f, UiKit.INK2, false);
+            row.addView(t, new LinearLayout.LayoutParams(0, -2, 1.0f));
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
+            rowLp.topMargin = UiKit.dp(act, top);
+            card.addView(row, rowLp);
         }
 
         // ---------------- 授权流程 ----------------
