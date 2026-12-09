@@ -84,7 +84,15 @@ public final class PackSpec {
     public static final String ERR_DST_WILDCARD = "ERR_DST_WILDCARD";
     public static final String ERR_HOST_MISSING = "ERR_HOST_MISSING";
     public static final String ERR_HOST_NOT_WILDCARD = "ERR_HOST_NOT_WILDCARD";
+    /**
+     * 历史码：allow=true 曾经一律拒绝。
+     *
+     * <p>2.2.6 起放行规则可以进包（用户要求：自己的白名单也要能分享）。常量保留只为
+     * 兼容旧调用点/测试的引用，生产路径<b>不再产生</b>这个码。
+     */
     public static final String ERR_ALLOW_TRUE = "ERR_ALLOW_TRUE";
+    /** allow 缺失。不再有「缺省=允许」：放行必须显式写 true，不许靠默认值猜。 */
+    public static final String ERR_ALLOW_MISSING = "ERR_ALLOW_MISSING";
     public static final String ERR_ALLOW_TYPE = "ERR_ALLOW_TYPE";
     public static final String ERR_FIELD_MISSING = "ERR_FIELD_MISSING";
     public static final String ERR_FIELD_NULL = "ERR_FIELD_NULL";
@@ -177,6 +185,23 @@ public final class PackSpec {
 
         public int total() {
             return accepted.size() + rejected.size();
+        }
+
+        /**
+         * 放行条目数（{@code allow=true}）。
+         *
+         * <p>放行能进包之后，安装端必须在动手之前把这件事说清楚：放行 = 这些跳转
+         * 不再询问、直接通过。不加统计，界面上「接受 12 条」和「接受 11 条拦截 + 1 条放行」
+         * 长得一模一样，用户没有机会发现自己是把某个支付跳转放开了。
+         */
+        public int allowCount() {
+            int n = 0;
+            for (int i = 0; i < accepted.size(); i++) {
+                if (accepted.get(i).allow) {
+                    n++;
+                }
+            }
+            return n;
         }
     }
 
@@ -379,7 +404,10 @@ public final class PackSpec {
                 finalAct = expandRelative(sDst, sAct);
                 warnings.add("#" + i + " 相对类名已展开为 " + finalAct);
             }
-            Rules.Rule rule = new Rules.Rule(sSrc, sDst, sHost, finalAct, false);
+            // checkOneRule 已确认 allow 是显式布尔。放行（true）与拦截（false）都按原意进包：
+            // 包只是「规则的一种传输形态」，结论该由规则本身带，而不是由包格式决定。
+            boolean bAllow = Boolean.TRUE.equals(obj.opt("allow"));
+            Rules.Rule rule = new Rules.Rule(sSrc, sDst, sHost, finalAct, bAllow);
             accepted.add(rule);
             if (finalAct.indexOf('*') >= 0) {
                 wildcardCount++;
@@ -522,9 +550,12 @@ public final class PackSpec {
             return ERR_HOST_NOT_WILDCARD;
         }
 
-        // allow：缺失按 ERR_ALLOW_TRUE（沿用“缺省=允许”的安全朝向）
+        // allow：必须显式写 true 或 false。
+        // 以前这里允许缺省（缺省=允许 -> 一律拒绝）；现在放行也能进包，缺省就出现
+        // 「没写 allow 的一条到底是放行还是拦截」的歧义。一条放行足以让对方的跳转
+        // 被静默放过，所以不允许靠默认值猜，必须由作者写清楚。
         if (!obj.has("allow")) {
-            return ERR_ALLOW_TRUE;
+            return ERR_ALLOW_MISSING;
         }
         if (isJsonNull(obj, "allow")) {
             return ERR_ALLOW_TYPE;
@@ -532,9 +563,6 @@ public final class PackSpec {
         Object allow = obj.opt("allow");
         if (!(allow instanceof Boolean)) {
             return ERR_ALLOW_TYPE;
-        }
-        if (((Boolean) allow).booleanValue()) {
-            return ERR_ALLOW_TRUE;
         }
 
         // 单字段 256 字节（UTF-8），在取值校验之前判，避免超长串被分类器当成合法 FULL

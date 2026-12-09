@@ -129,6 +129,36 @@ public final class RulesCenterPage {
 
             result.setTextIsSelectable(true);
 
+            // 登录可能在别处完成（登录页被系统收走、回前台补的一次轮询）：token 一落盘
+            // 就把这一行刷新掉，不用退出去再进来才看到「已登录」
+            GitHubAuth.setListener(new Runnable() {
+                @Override
+                public void run() {
+                    refreshGh();
+                }
+            });
+            page.onClose(new Runnable() {
+                @Override
+                public void run() {
+                    GitHubAuth.setListener(null);
+                }
+            });
+
+            // 登录可能在别处完成（登录页被系统收走、回前台补的一次轮询）：token 一落盘
+            // 就把这一行刷新掉，不用退出去再进来才看到「已登录」
+            GitHubAuth.setListener(new Runnable() {
+                @Override
+                public void run() {
+                    refreshGh();
+                }
+            });
+            page.onClose(new Runnable() {
+                @Override
+                public void run() {
+                    GitHubAuth.setListener(null);
+                }
+            });
+
             // ---- 仓库信息：标题 + 数量一行，来源第二行 ----
             // 不做成卡片：这里只是标签和数字，包一层卡片会白占 40dp，还会把真正的
             // 主体（列表）往下挤。
@@ -199,7 +229,8 @@ public final class RulesCenterPage {
             upCard.setPadding(UiKit.dp(act, 16.0f), UiKit.dp(act, 12.0f),
                     UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f));
             upCard.addView(UiKit.text(act,
-                    "把本机规则打成包，提交到仓库 rules/ 下。放行规则和整应用规则不进包。",
+                    "把本机规则打成包，提交到仓库 rules/ 下。整应用规则、按域名过滤的规则不进包；"
+                            + "放行规则会一起打包，拉包的人安装前会先看到放行条数并确认。",
                     12.5f, UiKit.INK3, false), new LinearLayout.LayoutParams(-1, -2));
             // 提交只在应用内做：不跳浏览器、不碰剪贴板。代价是必须先登录一次，
             // 所以原因写在按钮上方 —— 点下去被拦到登录页时，人得知道这是在干什么。
@@ -536,6 +567,9 @@ public final class RulesCenterPage {
         String metaLine(RulesRemote.Entry e) {
             StringBuilder sb = new StringBuilder();
             sb.append(e.count).append(" 条");
+            if (e.allowCount > 0) {
+                sb.append(" · 含 ").append(e.allowCount).append(" 条放行");
+            }
             if (e.version > 1) {
                 sb.append(" · 第 ").append(e.version).append(" 版");
             }
@@ -582,26 +616,86 @@ public final class RulesCenterPage {
 
         // ---------------- 拉取 / 卸载 ----------------
 
+        /**
+         * 拉包并安装。
+         *
+         * <p>2.2.6 起放行规则也能进包，所以这里多了一道确认：包里只要有一条
+         * {@code allow=true}，就先停下来把条数说清楚再装。放行规则的后果是
+         * 「这些跳转不再询问」，它比拦错更隐蔽 —— 拦错会立刻被发现，放错要等出事才知道。
+         * 不含放行的包保持原来的一步到位，不额外打扰。
+         */
         void doInstall(final RulesRemote.Entry e, final TextView btn) {
             result.setText("正在下载「" + e.name + "」…");
             new Thread(new Runnable() {
                 @Override
                 public void run() {
+                    PackSpec.Parsed parsed;
+                    try {
+                        parsed = RulesRemote.download(act, e);
+                    } catch (Throwable th) {
+                        finish("拉取失败：" + msg(th), btn);
+                        return;
+                    }
+                    if (parsed.accepted.isEmpty()) {
+                        finish("这个包里没有可用条目（全部被拒）。", btn);
+                        return;
+                    }
+                    final PackSpec.Parsed p = parsed;
+                    final int allow = p.allowCount();
+                    if (allow <= 0) {
+                        installNow(e, p, btn);
+                        return;
+                    }
+                    act.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            result.setText("「" + e.name + "」含 " + allow + " 条放行规则，等确认。");
+                            new AlertDialog.Builder(act)
+                                    .setTitle("这个包会放行 " + allow + " 个跳转")
+                                    .setMessage("放行 = 命中这些页面时不再询问，直接打开。\n\n"
+                                            + "包里 " + p.accepted.size() + " 条规则中有 " + allow
+                                            + " 条是放行。只装信得过的来源；装完可以在"
+                                            + "「功能 → 规则」里按组停用，或整包卸载。")
+                                    .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                                        @Override
+                                        public void onClick(DialogInterface d, int which) {
+                                            btn.setText("拉取");
+                                            btn.setEnabled(true);
+                                            result.setText("已取消，什么都没装。");
+                                        }
+                                    })
+                                    .setPositiveButton("仍然安装", new DialogInterface.OnClickListener() {
+                                        @Override
+                                        public void onClick(DialogInterface d, int which) {
+                                            btn.setText("安装中");
+                                            installNow(e, p, btn);
+                                        }
+                                    })
+                                    .show();
+                        }
+                    });
+                }
+            }, "rules-install").start();
+        }
+
+        /** 真正落盘的一段；确认框点「仍然安装」后也走这里，所以自己起线程。 */
+        void installNow(final RulesRemote.Entry e, final PackSpec.Parsed parsed, final TextView btn) {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
                     String text;
                     try {
-                        PackSpec.Parsed parsed = RulesRemote.download(act, e);
-                        if (parsed.accepted.isEmpty()) {
-                            text = "这个包里没有可用条目（全部被拒）。";
-                        } else {
-                            PackInstaller.Result r = PackInstaller.install(new PackIoAndroid(act),
-                                    parsed, e.id, e.name.length() == 0 ? e.id : e.name,
-                                    e.version <= 0 ? 1 : e.version, PackInstaller.nowStamp());
-                            text = "「" + e.name + "」" + describe(r, false)
-                                    + "\n接受 " + parsed.accepted.size() + " 条"
-                                    + (parsed.rejected.isEmpty() ? "" : "，拒绝 " + parsed.rejected.size() + " 条");
-                        }
+                        PackInstaller.Result r = PackInstaller.install(new PackIoAndroid(act),
+                                parsed, e.id, e.name.length() == 0 ? e.id : e.name,
+                                e.version <= 0 ? 1 : e.version, PackInstaller.nowStamp());
+                        text = "「" + e.name + "」" + describe(r, false)
+                                + "\n接受 " + parsed.accepted.size() + " 条"
+                                + (parsed.allowCount() > 0
+                                ? "（其中放行 " + parsed.allowCount() + " 条）" : "")
+                                + (parsed.rejected.isEmpty()
+                                ? "" : "，拒绝 " + parsed.rejected.size() + " 条");
                     } catch (Throwable th) {
-                        text = "拉取失败：" + msg(th);
+                        text = "安装失败：" + msg(th);
                     }
                     finish(text, btn);
                 }
@@ -883,9 +977,15 @@ public final class RulesCenterPage {
                             appendSkipped(sb, built, 6);
                             text = sb.toString();
                         } else {
-                            StringBuilder sb = new StringBuilder();
-                            int n = built.accepted.size();
-                            String apps = appsText(built.apps);
+                                StringBuilder sb = new StringBuilder();
+                                int n = built.accepted.size();
+                                int allowN = 0;
+                                for (int i = 0; i < built.accepted.size(); i++) {
+                                    if (built.accepted.get(i).allow) {
+                                        allowN++;
+                                    }
+                                }
+                                String apps = appsText(built.apps);
                             String body = GitHubAuth.issueBody(built.json, apps, n);
 
                             if (body.length() > GitHubAuth.MAX_BODY) {
@@ -903,7 +1003,10 @@ public final class RulesCenterPage {
                                     sb.append("已提交 Issue #").append(issue.number).append("。\n\n")
                                             .append("仓库校验后自动入库，这里会自动刷新（十几秒到一分钟），")
                                             .append("不用手动点。\n\n")
-                                            .append("这个包作用于：").append(apps);
+                                            .append("这个包作用于：").append(apps)
+                                            .append(allowN > 0
+                                            ? "\n其中 " + allowN + " 条是放行规则（拉包的人会先看到提示再确认）。"
+                                            : "");
                                 } catch (Throwable th) {
                                     String m = msg(th);
                                     if (m.contains("登录已失效")) {

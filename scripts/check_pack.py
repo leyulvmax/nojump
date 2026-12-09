@@ -12,8 +12,9 @@
 1c. **同名包不许覆盖**：开放给所有人之后，最危险的不是「他能提」，而是「他起个
    跟别人同名的包把别人的规则换掉」——已经装在手机上的规则会被悄悄替换。
    包文件里记 `by`（GitHub 登录名，事件里给的，伪造不了），只允许本人或维护者改。
-2. **判据只认「拦截」**：`allow` 必须为 false。放行规则一旦混进来，用户会被静默
-   带去支付页还以为是软件正常行为。
+2. **放行规则也收，但必须显式**：`allow` 必须是 true/false 字面量，不允许省略。
+   省略会让「这条到底是放行还是拦截」变成靠默认值猜，而一条放行足以让别人的跳转
+   被静默放过。收下的放行条数会写进清单的 `allowCount`，App 安装前据此弹确认。
 3. **act 不收 `*`**：整应用规则不进包（与 App 端 PackSpec 的 ERR_ACT_WHOLE_APP 对齐）。
    两端的判据必须一致，否则会出现「提上去了但装不上」。
 """
@@ -181,8 +182,9 @@ def validate(pack):
         if r.get("host", "*") != "*":
             bad.append("#%d host 只能是 *（按域名过滤的规则不进包）" % i)
             continue
-        if r.get("allow") is not False:
-            bad.append("#%d allow 必须是 false（包里只放拦截规则）" % i)
+        # 放行也收，但必须是显式布尔：遗留的 0/1、"false"、缺字段都不认。
+        if not isinstance(r.get("allow"), bool):
+            bad.append("#%d allow 必须显式写 true 或 false" % i)
             continue
         why = check_act(r.get("act"), dst)
         if why:
@@ -282,6 +284,8 @@ def main():
     for r in rules:
         if r["src"] not in apps:
             apps.append(r["src"])
+    # 放行条数进清单：App 列表在下载前就能标出「含 N 条放行」，安装时再确认一次。
+    allow_n = sum(1 for r in rules if r["allow"])
 
     entry = {
         "id": pid,
@@ -294,6 +298,8 @@ def main():
     }
     if apps:
         entry["apps"] = apps[:MAX_APPS]
+    if allow_n:
+        entry["allowCount"] = allow_n
     packs = [p for p in idx.get("packs", []) if p.get("id") != pid]
     old = next((p for p in idx.get("packs", []) if p.get("id") == pid), None)
     if old:
@@ -306,7 +312,8 @@ def main():
         f.write("\n")
 
     finish()
-    print("ok id=%s name=%s rules=%d issue=#%s by=%s" % (pid, name, len(rules), number, ev["login"]))
+    print("ok id=%s name=%s rules=%d allow=%d issue=#%s by=%s"
+          % (pid, name, len(rules), allow_n, number, ev["login"]))
 
 
 if __name__ == "__main__":

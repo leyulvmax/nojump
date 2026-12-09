@@ -204,7 +204,7 @@ public final class RulesRemoteTest {
 
         eq("第二组", "com.b", gs.get(1).pkg);
         eq("三条归一组", "3", String.valueOf(gs.get(1).size()));
-        eq("其中只有一条能进包（整应用 / 放行被挡）", "1",
+        eq("其中 2 条能进包（整应用被挡，放行从 2.2.6 起合法）", "2",
                 String.valueOf(gs.get(1).usable));
         eq("两个不同目标", "2", String.valueOf(gs.get(1).targets));
 
@@ -219,8 +219,8 @@ public final class RulesRemoteTest {
         onlyB.addAll(gs.get(1).rules);
         eq("选中一组打包时只看这一组", "3", String.valueOf(onlyB.size()));
         RulesRemote.Built built = RulesRemote.buildPack("只有 b", "我", "2026-12-08", onlyB);
-        eq("b 组里能发的只有 1 条", "1", String.valueOf(built.accepted.size()));
-        check("被挡的 2 条有原因", built.skipped.size() == 2);
+        eq("b 组里能发的有 2 条（拦截 + 放行）", "2", String.valueOf(built.accepted.size()));
+        check("被挡的 1 条有原因", built.skipped.size() == 1);
     }
 
     // ---------------- 打包 ----------------
@@ -232,18 +232,17 @@ public final class RulesRemoteTest {
         pool.add(rule("com.a", "com.b", "MainActivity", false));         // 简名：拒
         pool.add(rule("com.a", "com.b", "com.b.*", false));              // 整段通配：收
         pool.add(rule("com.a", "com.b", "com.b.Pay*", false));           // 半截通配：拒
-        pool.add(rule("com.a", "com.b", "com.b.Allow", true));           // 放行规则：拒
+        pool.add(rule("com.a", "com.b", "com.b.Allow", true));           // 放行：2.2.6 起收
         Rules.Rule host = rule("com.a", "com.b", "com.b.X", false);
         host.host = "b.com";                                            // 按域名过滤：拒
         pool.add(host);
 
         RulesRemote.Built built = RulesRemote.buildPack("测试包", "我", "2026-12-08", pool);
-        eq("进包条数", "2", String.valueOf(built.accepted.size()));
-        eq("跳过条数", "5", String.valueOf(built.skipped.size()));
+        eq("进包条数", "3", String.valueOf(built.accepted.size()));
+        eq("跳过条数", "4", String.valueOf(built.skipped.size()));
         check("跳过原因里能看到「整应用」", joined(built.skipped).contains("整应用"));
         check("跳过原因里能看到「缺包名」", joined(built.skipped).contains("缺包名"));
         check("跳过原因里能看到「域名」", joined(built.skipped).contains("域名"));
-        check("跳过原因里能看到「放行」", joined(built.skipped).contains("放行"));
         check("跳过原因里能看到「通配」", joined(built.skipped).contains("通配"));
         check("跳过原因里能看到「通配」", joined(built.skipped).contains("通配"));
         check("包正文非空", built.json.length() > 0);
@@ -253,12 +252,16 @@ public final class RulesRemoteTest {
         List<Rules.Rule> pool = new ArrayList<Rules.Rule>();
         pool.add(rule("com.a", "com.b", "com.b.Main", false));
         pool.add(rule("com.c", "com.d", "com.d.PayActivity", false));
+        pool.add(rule("com.e", "com.f", "com.f.Pay", true));   // 放行也要能原样往返
         RulesRemote.Built built = RulesRemote.buildPack("测试包", "我", "2026-12-08", pool);
         try {
             PackSpec.Parsed p = PackSpec.parseStrict(built.json);
-            eq("打出来的包能被严格解析器原样接受", "2", String.valueOf(p.accepted.size()));
+            eq("打出来的包能被严格解析器原样接受", "3", String.valueOf(p.accepted.size()));
             eq("没有条目被拒", "0", String.valueOf(p.rejected.size()));
-            eq("allow 保持 false（包里只放拦截）", "false", String.valueOf(p.accepted.get(1).allow));
+            eq("allow 照抄原值（前两条拦截）", "false",
+                    String.valueOf(p.accepted.get(1).allow));
+            eq("放行条原样进包", "true", String.valueOf(p.accepted.get(2).allow));
+            eq("往返后放行条数不变", "1", String.valueOf(p.allowCount()));
         } catch (PackSpec.PackException pe) {
             check("打出来的包必须能装回来：" + pe.code, false);
         }

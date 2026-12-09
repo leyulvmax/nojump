@@ -156,10 +156,21 @@ public final class RulesRemote {
          * 用户只能靠包名猜。旧清单没有这个字段，读出来就是空列表（显示「未标注」）。
          */
         public final List<String> apps = new ArrayList<String>();
+        /**
+         * 包里放行规则（{@code allow=true}）的条数。
+         *
+         * <p>来自清单的 {@code allowCount}。旧清单没有这个字段，读出来是 0 —— 那只表示
+         * 「清单没标」，不代表包里一定没有放行；真正的判据永远是下载后
+         * {@link PackSpec.Parsed#allowCount()}。这里只负责让列表在下载前就给人一个提示。
+         */
+        public int allowCount = 0;
 
         public String subtitle() {
             StringBuilder sb = new StringBuilder();
             sb.append(count).append(" 条");
+            if (allowCount > 0) {
+                sb.append(" · 含 ").append(allowCount).append(" 条放行");
+            }
             if (version > 1) {
                 sb.append(" · 第 ").append(version).append(" 版");
             }
@@ -460,7 +471,7 @@ public final class RulesRemote {
         public final String pkg;
         /** 组内全部规则，保持本机顺序 */
         public final List<Rules.Rule> rules = new ArrayList<Rules.Rule>();
-        /** 能进包的条数（其余是整应用/放行/域名过滤，见 {@link #whyNot}） */
+        /** 能进包的条数（其余是整应用/域名过滤/写法不合规，见 {@link #whyNot}） */
         public int usable;
         /** 目标应用个数，用来区分"就一个目标"和"到处跳" */
         public int targets;
@@ -553,8 +564,11 @@ public final class RulesRemote {
 
     /** 错误码 → 一句人话（只覆盖上传时真会遇到的几个）。 */
     static String reasonOf(String code) {
-        if (PackSpec.ERR_ALLOW_TRUE.equals(code)) {
-            return "放行规则不能进包（包里只放拦截规则）";
+        if (PackSpec.ERR_ALLOW_MISSING.equals(code)) {
+            return "allow 必须显式写 true 或 false（不能省略）";
+        }
+        if (PackSpec.ERR_ALLOW_TYPE.equals(code)) {
+            return "allow 必须是 true 或 false，不能写成字符串/数字";
         }
         if (PackSpec.ERR_ACT_WHOLE_APP.equals(code)) {
             return "整应用规则（页面填 *）不能进包";
@@ -647,6 +661,7 @@ public final class RulesRemote {
             e.file = o.optString("file", "");
             e.version = o.optInt("version", 1);
             e.count = o.optInt("count", 0);
+            e.allowCount = o.optInt("allowCount", 0);
             e.updatedAt = o.optString("updatedAt", "");
             JSONArray apps = o.optJSONArray("apps");
             if (apps != null) {
@@ -684,6 +699,9 @@ public final class RulesRemote {
                 o.put("file", e.file);
                 o.put("version", e.version);
                 o.put("count", e.count);
+                if (e.allowCount > 0) {
+                    o.put("allowCount", e.allowCount);
+                }
                 o.put("updatedAt", e.updatedAt);
                 if (e.apps != null && !e.apps.isEmpty()) {
                     JSONArray apps = new JSONArray();

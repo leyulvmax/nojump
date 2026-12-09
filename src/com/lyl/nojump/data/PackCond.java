@@ -414,8 +414,9 @@ public final class PackCond {
     /**
      * 装包时会不会改变现网行为（§4.5）。
      *
-     * <p>外部条目总是 allow=false，所以“重叠”只在本机那条 allow=true 时才是冲突；
-     * 两条都是 deny 时行为一致，重叠无害，只记 note。
+     * <p>2.2.6 起外部条目也可能是放行（allow=true），所以两侧结论都要看：
+     * 结论相同（都拦或都放）时重叠无害，只记 note；结论相反时，本机 specific
+     * （具体类名 / appbrand）先命中，现网不变，只有本机是通配/整应用才会被外部条目抢在前面。
      */
     public static boolean effectConflict(Rules.Rule local, Rules.Rule ext) {
         if (local == null || ext == null) {

@@ -5,7 +5,8 @@ name: rules-pack
 # 这里去掉的是「维护者点合并」这一步，不是校验本身：
 # 任何人都能开 Issue，如果连格式都不验就收，坏包会让所有人的「拉取」失败、
 # 或者把正常跳转静默拦掉。所以判据仍然只有 scripts/check_pack.py 那一套
-# （只收拦截规则、act 不收 *、host 只能是 *），过了就写进 main。
+# （allow 必须显式、act 不收 *、host 只能是 *），过了就写进 main。
+# 放行规则也收：放行条数会写进清单 allowCount，App 安装前据此要求确认。
 #
 # 入口为什么认正文标记、不认 label：GitHub 只允许有 push 权限的人给 Issue
 # 打标签，普通用户的 labels 字段会被静默丢弃。以前靠 ``label == rules-pack``

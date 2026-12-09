@@ -170,8 +170,17 @@ def main():
     case("同一天第 9 个包：拒绝", False, login="alice", seeded=seeded)
     case("维护者不受每日上限限制", True, login="leyulvmax", seeded=seeded)
 
-    case("放行规则（allow=true）：拒绝", False,
-         p=pack(rules=[rule(allow=True)]))
+    d = case("放行规则（allow=true）：收", True,
+             p=pack(rules=[rule(allow=True)]))
+    if d:
+        pid, written, idx = d
+        check("包里的 allow 原样保留", written["rules"][0].get("allow") is True)
+        check("清单记了放行条数", idx["packs"][0].get("allowCount") == 1,
+              idx["packs"][0].get("allowCount"))
+    no_allow = rule()
+    del no_allow["allow"]
+    case("allow 缺字段：拒绝", False, p=pack(rules=[no_allow]))
+    case("allow 写成字符串：拒绝", False, p=pack(rules=[rule(allow="false")]))
     case("整应用规则（act=*）：拒绝", False,
          p=pack(rules=[rule(act="*")]))
     case("空规则数组：拒绝", False, p=pack(rules=[]))

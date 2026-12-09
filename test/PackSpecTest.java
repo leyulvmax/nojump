@@ -51,12 +51,11 @@ public final class PackSpecTest {
                         + "," + rule("\"com.a\"", "\"com.g\"", "\"*\"", "\"com.g.B\"", "false"),
                 null);
         PackSpec.Parsed p = PackSpec.parseStrict(text);
-        // 这 6 条里故意混了 3 条不合规的（短类名 / 整应用 / allow=true），
-        // 所以 accepted=3、rejected=3：T02 要验的是“逐条独立判定、不互相污染”，
-        // 不是“6 条全过”—— 全过的那种包在 T04-T06 已经单独覆盖。
-        eq("T02 accepted=3", "3", String.valueOf(p.accepted.size()));
-        eq("T02 rejected=3", "3", String.valueOf(p.rejected.size()));
-        // 只有 com.c.* 是写入形态带 '*' 的通配；LauncherUI / "*" / allow=true 都被拒
+        // 这 6 条里故意混了 2 条不合规的（短类名 / 整应用）；allow=true 从 2.2.6 起合法，
+        // 所以 accepted=4、rejected=2：T02 要验的是“逐条独立判定、不互相污染”。
+        eq("T02 accepted=4", "4", String.valueOf(p.accepted.size()));
+        eq("T02 rejected=2", "2", String.valueOf(p.rejected.size()));
+        // 只有 com.c.* 是写入形态带 '*' 的通配；LauncherUI / "*" 都被拒
         eq("T02 wildcardCount", "1", String.valueOf(p.wildcardCount));
     }
 
@@ -108,14 +107,19 @@ public final class PackSpecTest {
         eq("T15 dst 通配", "ERR_DST_WILDCARD",
                 firstCode(rule("\"com.a\"", "\"*\"", "\"*\"", "\"com.b.A\"", "false")));
 
-        // T16：allow
-        eq("T16 allow=true", "ERR_ALLOW_TRUE",
-                firstCode(rule("\"com.a\"", "\"com.b\"", "\"*\"", "\"com.b.A\"", "true")));
+        // T16：allow 必须显式布尔。true 从 2.2.6 起合法（放行规则能进包），
+        // 但「省略」不再默认成任何一侧 —— 放行和拦截都必须由作者写出来。
+        eq("T16 allow 缺失", "ERR_ALLOW_MISSING", firstCode(
+                "{\"src\":\"com.a\",\"dst\":\"com.b\",\"host\":\"*\",\"act\":\"com.b.A\"}"));
         eq("T16 allow=\"false\"", "ERR_ALLOW_TYPE",
                 firstCode(rule("\"com.a\"", "\"com.b\"", "\"*\"", "\"com.b.A\"", "\"false\"")));
-        eq("T16 allow 缺失按 ERR_ALLOW_TRUE",
-                "ERR_ALLOW_TRUE", firstCode(
-                        "{\"src\":\"com.a\",\"dst\":\"com.b\",\"host\":\"*\",\"act\":\"com.b.A\"}"));
+        PackSpec.Parsed allowPack = PackSpec.parseStrict(pack(
+                rule("\"com.a\"", "\"com.b\"", "\"*\"", "\"com.b.A\"", "true"), null));
+        eq("T16 allow=true 接受", "1", String.valueOf(allowPack.accepted.size()));
+        eq("T16 allow=true 原样保留", "true",
+                String.valueOf(allowPack.accepted.get(0).allow));
+        eq("T16 放行条数计入 allowCount", "1",
+                String.valueOf(allowPack.allowCount()));
 
         // T17 / T18：字节长度（UTF-8，不是 String.length()）
         String ok255 = "com.a." + rep('b', 249);        // 6 + 249 = 255
