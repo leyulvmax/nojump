@@ -41,6 +41,7 @@ public final class RulesRemoteTest {
         testGroupBySrc();
         testBuildPackFilters();
         testBuildPackJsonParses();
+        testRanking();
         testRepoFiles();
 
         System.out.println("PASS " + pass + " / FAIL " + fail);
@@ -318,6 +319,51 @@ public final class RulesRemoteTest {
             sb.append(list.get(i)).append("；");
         }
         return sb.toString();
+    }
+
+    // ---------------- 榜单顺序 ----------------
+
+    private static RulesRemote.Entry pack(String id, int likes, int installs, String updatedAt) {
+        RulesRemote.Entry e = new RulesRemote.Entry();
+        e.id = id;
+        e.name = id;
+        e.likes = likes;
+        e.installs = installs;
+        e.updatedAt = updatedAt;
+        return e;
+    }
+
+    private static String ids(List<RulesRemote.Entry> list) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) {
+                sb.append(",");
+            }
+            sb.append(list.get(i).id);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 顺序是「最难靠肉眼发现」的那类 bug：两个包都 0 赞时，怎么排看着都正常。
+     * 所以三条规则和"稳定性"都钉死在这里。
+     */
+    private static void testRanking() {
+        List<RulesRemote.Entry> src = new ArrayList<RulesRemote.Entry>();
+        src.add(pack("a", 0, 0, "2026-12-09"));
+        src.add(pack("b", 5, 0, "2026-12-01"));
+        src.add(pack("c", 2, 9, "2026-12-09"));
+        src.add(pack("d", 5, 3, "2026-12-02"));
+        src.add(pack("e", 5, 3, "2026-12-08"));
+        src.add(pack("f", 0, 0, "2026-12-09"));
+
+        List<RulesRemote.Entry> got = RulesRemote.ranked(src);
+        eq("赞多的在前 → 装了多的 → 更新的 → 全相同保持原顺序",
+                "e,d,b,c,a,f", ids(got));
+        eq("原清单顺序不被改动", "a,b,c,d,e,f", ids(src));
+        check("一条不多一条不少", got.size() == src.size());
+        check("空清单不炸", RulesRemote.ranked(new ArrayList<RulesRemote.Entry>()).isEmpty());
+        check("null 不炸", RulesRemote.ranked(null).isEmpty());
     }
 
     private static String readFile(String path) {

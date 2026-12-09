@@ -446,10 +446,12 @@ public final class RulesCenterPage {
             final PackStore.Store meta = installed();
             final String q = query == null ? "" : query;
             this.query = q;
-            int total = last.packs.size();
+            // 排序复制一份再排（顺序规则在 RulesRemote.RANKING，那里能单测）
+            List<RulesRemote.Entry> packs = RulesRemote.ranked(last.packs);
+            int total = packs.size();
             int hit = 0;
             for (int i = 0; i < total; i++) {
-                final RulesRemote.Entry e = last.packs.get(i);
+                final RulesRemote.Entry e = packs.get(i);
                 if (!hit(e, q)) {
                     continue;
                 }
@@ -490,7 +492,7 @@ public final class RulesCenterPage {
                 return;
             }
             setState(searching ? "匹配 " + hit + " / " + total : total + " 个包",
-                    "来源 " + last.source);
+                    "来源 " + last.source + (total > 1 ? " · 赞多的在前" : ""));
             if (hit == 0) {
                 showHint("没有匹配的包。可以搜应用名（抖音）、包名（com.ss.*）或说明。");
             }

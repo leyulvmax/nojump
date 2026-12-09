@@ -15,6 +15,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -240,6 +242,42 @@ public final class RulesRemote {
     // ------------------------------------------------------------------
     // 拉取
     // ------------------------------------------------------------------
+
+    /**
+     * 榜单顺序：赞多的在前 → 赞一样看「人装了」→ 再一样看更新时间（新的在前）。
+     *
+     * <p>放在数据层而不是页面里，是为了能单测：顺序错了是最难靠肉眼发现的那种 bug
+     * （两个包都 0 赞时怎么排都看着"正常"）。
+     */
+    public static final Comparator<Entry> RANKING = new Comparator<Entry>() {
+        @Override
+        public int compare(Entry a, Entry b) {
+            if (a.likes != b.likes) {
+                return b.likes > a.likes ? 1 : -1;
+            }
+            if (a.installs != b.installs) {
+                return b.installs > a.installs ? 1 : -1;
+            }
+            return b.updatedAt.compareTo(a.updatedAt);
+        }
+    };
+
+    /**
+     * 按 {@link #RANKING} 排一份副本。
+     *
+     * <p>返回副本而不是原地排：清单是页面共享的，原地排会让"搜索框每敲一个字都重排一次"
+     * 之外还悄悄改掉调用方手里的顺序。
+     */
+    public static List<Entry> ranked(List<Entry> packs) {
+        List<Entry> copy = new ArrayList<Entry>(packs == null ? 0 : packs.size());
+        if (packs == null) {
+            return copy;
+        }
+        copy.addAll(packs);
+        // 稳定排序：三个键都相同的包仍按 index.json 里的顺序，刷新时不会抖
+        Collections.sort(copy, RANKING);
+        return copy;
+    }
 
     /**
      * 拉清单：三个源并行，谁先回一份能解析的就用谁。
