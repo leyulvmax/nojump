@@ -1,6 +1,7 @@
 package com.lyl.nojump.ui;
 
 import android.app.Activity;
+import android.content.ContentValues;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
@@ -12,9 +13,11 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.text.Editable;
 import android.text.TextUtils;
@@ -72,10 +75,14 @@ public class MainActivity extends Activity {
     private static final int REQ_EXPORT = 0x51;
     private static final int REQ_IMPORT = 0x52;
 
-    /** 捐赠链接：填好之后「打开爱发电 / 打开 Ko-fi」才会跳转 */
+    /** 捐赠链接：填好之后「打开爱发电」才会跳转 */
     private static final String DONATE_AFDIAN = "https://afdian.com/a/leyulv";
-    private static final String DONATE_KOFI = "";
-    /** 收款二维码：放进 assets/donate_qr.png 就会自动显示 */
+    /**
+     * 微信收款码：放进 assets/donate_qr.png 才会显示，缺了就整块不渲染。
+     *
+     * <p>微信赞赏没有可以跳转的网页，只能给码，所以这一路是「看图」而不是「跳链接」，
+     * 和爱发电那个按钮不是一类东西，不放在同一行里。
+     */
     private static final String DONATE_QR_ASSET = "donate_qr.png";
 
     private Toggle enableSwitch;
@@ -1496,19 +1503,9 @@ public class MainActivity extends Activity {
                 openLink(DONATE_AFDIAN, "爱发电");
             }
         });
-        TextView textViewKofi = UiKit.button(this, "Ko-fi（国际）", false);
-        textViewKofi.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                openLink(DONATE_KOFI, "Ko-fi");
-            }
-        });
-        LinearLayout.LayoutParams layoutParamsLeft = new LinearLayout.LayoutParams(0, -2, 1.0f);
-        layoutParamsLeft.rightMargin = UiKit.dp(this, 6.0f);
-        LinearLayout.LayoutParams layoutParamsRight = new LinearLayout.LayoutParams(0, -2, 1.0f);
-        layoutParamsRight.leftMargin = UiKit.dp(this, 6.0f);
-        linearLayoutButtons.addView(textViewAfdian, layoutParamsLeft);
-        linearLayoutButtons.addView(textViewKofi, layoutParamsRight);
+        // 之前这里是 Ko-fi（国际），链接一直空着，点了只弹「还没配置」。
+        // 国际通道现在用微信收款码，码就在下面那张卡里，不再占一个按钮位。
+        linearLayoutButtons.addView(textViewAfdian, new LinearLayout.LayoutParams(-1, -2));
 
         View viewQr = qrCard();
         if (viewQr != null) {
@@ -1525,33 +1522,123 @@ public class MainActivity extends Activity {
         return scrollView;
     }
 
-    /** 有 assets/donate_qr.png 才显示二维码卡 */
-    private View qrCard() {
-        android.graphics.Bitmap bitmap = null;
+    /** 收款码只解一次，页面里的小图和放大弹窗共用同一份 */
+    private android.graphics.Bitmap qrBitmap() {
         try {
             java.io.InputStream inputStream = getAssets().open(DONATE_QR_ASSET);
-            bitmap = BitmapFactory.decodeStream(inputStream);
+            android.graphics.Bitmap bitmap = BitmapFactory.decodeStream(inputStream);
             inputStream.close();
+            return bitmap;
         } catch (Throwable unused) {
+            return null;
         }
+    }
+
+    /** 有 assets/donate_qr.png 才显示二维码卡 */
+    private View qrCard() {
+        final android.graphics.Bitmap bitmap = qrBitmap();
         if (bitmap == null) {
             return null;
         }
         LinearLayout linearLayoutCard = cardBox();
-        linearLayoutCard.setPadding(UiKit.dp(this, 18.0f), UiKit.dp(this, 18.0f), UiKit.dp(this, 18.0f), UiKit.dp(this, 16.0f));
+        linearLayoutCard.setPadding(UiKit.dp(this, 18.0f), UiKit.dp(this, 16.0f), UiKit.dp(this, 18.0f), UiKit.dp(this, 16.0f));
         ImageView imageView = new ImageView(this);
         imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
         imageView.setImageBitmap(bitmap);
         int iDp = Math.min(UiKit.dp(this, 220.0f), UiKit.screenWidth(this) - UiKit.dp(this, 84.0f));
         LinearLayout.LayoutParams layoutParamsImg = new LinearLayout.LayoutParams(iDp, iDp);
         layoutParamsImg.gravity = 17;
+        imageView.setClickable(true);
+        imageView.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                showQrSheet();
+            }
+        });
         linearLayoutCard.addView(imageView, layoutParamsImg);
-        TextView textView = UiKit.text(this, "扫码支持", 12.0f, UiKit.INK3, false);
+        TextView textViewTitle = UiKit.text(this, "微信赞赏", 13.5f, UiKit.INK, true);
+        textViewTitle.setGravity(17);
+        LinearLayout.LayoutParams layoutParamsTitle = new LinearLayout.LayoutParams(-1, -2);
+        layoutParamsTitle.topMargin = UiKit.dp(this, 10.0f);
+        linearLayoutCard.addView(textViewTitle, layoutParamsTitle);
+        TextView textView = UiKit.text(this, "微信扫一扫即可，点二维码可放大", 11.5f, UiKit.INK3, false);
         textView.setGravity(17);
         LinearLayout.LayoutParams layoutParamsText = new LinearLayout.LayoutParams(-1, -2);
-        layoutParamsText.topMargin = UiKit.dp(this, 10.0f);
+        layoutParamsText.topMargin = UiKit.dp(this, 4.0f);
         linearLayoutCard.addView(textView, layoutParamsText);
         return linearLayoutCard;
+    }
+
+    /**
+     * 放大看码。
+     *
+     * <p>自己这台手机扫不了自己的屏，这个弹窗真正的用处是「让旁边的人拿手机扫」和
+     * 「存成图片发给别人」，所以除了放大，还给一个保存按钮。
+     */
+    private void showQrSheet() {
+        final android.graphics.Bitmap bitmap = qrBitmap();
+        if (bitmap == null) {
+            toast("这个安装包里没带收款码");
+            return;
+        }
+        Sheet sheet = Sheet.center(this, "微信赞赏", "金额随意，纯自愿");
+        LinearLayout linearLayoutColumn = UiKit.column(this);
+        int iDp = UiKit.dp(this, 20.0f);
+        linearLayoutColumn.setPadding(iDp, 0, iDp, UiKit.dp(this, 2.0f));
+        ImageView imageView = new ImageView(this);
+        imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        imageView.setImageBitmap(bitmap);
+        int iSide = Math.min(UiKit.dp(this, 300.0f), UiKit.screenWidth(this) - UiKit.dp(this, 96.0f));
+        LinearLayout.LayoutParams layoutParamsImg = new LinearLayout.LayoutParams(iSide, iSide);
+        layoutParamsImg.gravity = 17;
+        linearLayoutColumn.addView(imageView, layoutParamsImg);
+        TextView textViewTip = UiKit.text(this, "用自己的另一台设备扫，或者保存图片发给朋友代付。", 11.5f, UiKit.INK3, false);
+        textViewTip.setGravity(17);
+        LinearLayout.LayoutParams layoutParamsTip = new LinearLayout.LayoutParams(-1, -2);
+        layoutParamsTip.topMargin = UiKit.dp(this, 10.0f);
+        linearLayoutColumn.addView(textViewTip, layoutParamsTip);
+        sheet.content(linearLayoutColumn);
+        sheet.buttons("关闭", null, "保存图片", new Runnable() {
+            @Override
+            public void run() {
+                saveQr(bitmap);
+            }
+        }, false);
+        sheet.show();
+    }
+
+    /** 存进相册：Android 10+ 走 MediaStore，不用任何存储权限（和诊断导出同一套做法） */
+    private void saveQr(android.graphics.Bitmap bitmap) {
+        OutputStream outputStream = null;
+        try {
+            ContentValues contentValues = new ContentValues();
+            contentValues.put(MediaStore.MediaColumns.DISPLAY_NAME, "nojump-wx-qr.png");
+            contentValues.put(MediaStore.MediaColumns.MIME_TYPE, "image/png");
+            contentValues.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                    Environment.DIRECTORY_PICTURES + "/NoJump");
+            Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues);
+            if (uri == null) {
+                toast("保存失败：系统不让往相册写");
+                return;
+            }
+            outputStream = getContentResolver().openOutputStream(uri);
+            if (outputStream == null) {
+                toast("保存失败：拿不到写入流");
+                return;
+            }
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, outputStream);
+            outputStream.flush();
+            toast("已存到相册的 Pictures/NoJump");
+        } catch (Throwable th) {
+            toast("保存失败：" + th.getMessage());
+        } finally {
+            if (outputStream != null) {
+                try {
+                    outputStream.close();
+                } catch (Throwable unused) {
+                }
+            }
+        }
     }
 
     private void openLink(String str, String str2) {
