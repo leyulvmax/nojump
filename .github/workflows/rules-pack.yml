@@ -41,8 +41,9 @@ permissions:
 jobs:
   publish:
     # 认正文里的 App 标记（谁都能落），或维护者手动打的标签（兜底老 Issue）
+    # body 可能是 null（有人开空 Issue），先兜一个空串再判断
     if: >-
-      contains(github.event.issue.body, '<!-- nojump-pack') ||
+      contains(github.event.issue.body || '', '<!-- nojump-pack') ||
       contains(github.event.issue.labels.*.name, 'rules-pack')
     runs-on: ubuntu-latest
     steps:
