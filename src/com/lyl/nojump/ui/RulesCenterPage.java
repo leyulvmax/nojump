@@ -76,6 +76,9 @@ public final class RulesCenterPage {
 
         private boolean loading;
 
+        /** 最近一次取到的清单：搜索在本地过滤它，不再回源（清单就几十条） */
+        private RulesRemote.Index last;
+
         Page(Activity act, SubPage page) {
             this.act = act;
             this.page = page;
@@ -101,6 +104,46 @@ public final class RulesCenterPage {
             box.addView(status, new LinearLayout.LayoutParams(-1, -2));
 
             box.addView(UiKit.section(act, "仓库里的包"), new LinearLayout.LayoutParams(-1, -2));
+
+            // 搜索框：清单只有几十条，纯本地过滤。放在列表上方而不是标题栏，
+            // 是因为它只作用于列表，不该让人以为能搜「本机规则」。
+            LinearLayout searchBox = UiKit.row(act);
+            searchBox.setBackground(UiKit.tonal(act, 18.0f,
+                    UiKit.mix(UiKit.CARD, UiKit.INK, 0.055f)));
+            searchBox.setPadding(UiKit.dp(act, 14.0f), 0, UiKit.dp(act, 12.0f), 0);
+            Glyph searchIcon = new Glyph(act, Glyph.SEARCH, UiKit.INK3);
+            LinearLayout.LayoutParams searchIconLp = new LinearLayout.LayoutParams(
+                    UiKit.dp(act, 17.0f), UiKit.dp(act, 17.0f));
+            searchIconLp.rightMargin = UiKit.dp(act, 9.0f);
+            searchBox.addView(searchIcon, searchIconLp);
+            final EditText search = new EditText(act);
+            search.setHint("搜索包名、应用或说明");
+            search.setHintTextColor(UiKit.INK3);
+            search.setTextColor(UiKit.INK);
+            search.setTextSize(14.5f);
+            search.setSingleLine(true);
+            search.setBackground(null);
+            search.setPadding(0, UiKit.dp(act, 11.0f), 0, UiKit.dp(act, 11.0f));
+            searchBox.addView(search, new LinearLayout.LayoutParams(0, -2, 1.0f));
+            LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(-1, -2);
+            searchLp.topMargin = UiKit.dp(act, 10.0f);
+            searchLp.bottomMargin = UiKit.dp(act, 8.0f);
+            box.addView(searchBox, searchLp);
+            search.addTextChangedListener(new android.text.TextWatcher() {
+                @Override
+                public void afterTextChanged(android.text.Editable s) {
+                    renderList(s == null ? "" : s.toString());
+                }
+
+                @Override
+                public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+                }
+
+                @Override
+                public void onTextChanged(CharSequence s, int a, int b, int c) {
+                }
+            });
+
             box.addView(listCard, new LinearLayout.LayoutParams(-1, -2));
 
             box.addView(UiKit.section(act, "上传"), new LinearLayout.LayoutParams(-1, -2));
@@ -230,24 +273,38 @@ public final class RulesCenterPage {
         }
 
         void render(RulesRemote.Index idx) {
-            listCard.removeAllViews();
-            status.setText("共 " + idx.packs.size() + " 个包 · 来源 " + idx.source);
-            if (idx.packs.isEmpty()) {
-                showHint("仓库里还没有包。把本机规则上传一个，这里就会出现。");
+            last = idx;
+            renderList("");
+        }
+
+        /** 按搜索词重画列表。清单没变时只做过滤，不重新取网络。 */
+        void renderList(String query) {
+            // 清单还没取到：保留「正在取清单…」的提示，别让一次输入把它抹掉
+            if (last == null) {
                 return;
             }
+            listCard.removeAllViews();
             final PackStore.Store meta = installed();
-            for (int i = 0; i < idx.packs.size(); i++) {
-                final RulesRemote.Entry e = idx.packs.get(i);
-                if (i > 0) {
+            final String q = query == null ? "" : query;
+            int total = last.packs.size();
+            int hit = 0;
+            for (int i = 0; i < total; i++) {
+                final RulesRemote.Entry e = last.packs.get(i);
+                if (!hit(e, q)) {
+                    continue;
+                }
+                if (hit > 0) {
                     listCard.addView(UiKit.divider(act, 16.0f));
                 }
+                hit++;
                 final boolean installed = meta.find(e.id) != null;
                 final TextView btn = installed
                         ? UiKit.pill(act, "卸载", UiKit.DANGER_SOFT, UiKit.DANGER)
                         : UiKit.pill(act, "拉取", UiKit.ACCENT_SOFT, UiKit.ACCENT_INK);
+                // 第二行说清「这个包管哪个 App」：只有条数的话，几十个包全靠猜。
+                String sub = e.subtitle() + "\n" + appsLine(e);
                 LinearLayout row = UiKit.settingRow(act, 0, false,
-                        e.name.length() == 0 ? e.id : e.name, e.subtitle(), btn);
+                        e.name.length() == 0 ? e.id : e.name, sub, btn);
                 listCard.addView(row, new LinearLayout.LayoutParams(-1, -2));
                 btn.setOnClickListener(new View.OnClickListener() {
                     @Override
@@ -263,6 +320,65 @@ public final class RulesCenterPage {
                     }
                 });
             }
+
+            boolean searching = q.trim().length() > 0;
+            if (total == 0) {
+                status.setText("共 0 个包 · 来源 " + last.source);
+                showHint("仓库里还没有包。把本机规则上传一个，这里就会出现。");
+                return;
+            }
+            status.setText(searching
+                    ? "找到 " + hit + " / " + total + " 个包 · 来源 " + last.source
+                    : "共 " + total + " 个包 · 来源 " + last.source);
+            if (hit == 0) {
+                showHint("没有匹配的包。可以搜应用名（抖音）、包名（com.ss.*）或包名说明。");
+            }
+        }
+
+        /**
+         * 一条是否命中搜索词。
+         *
+         * <p>匹配范围包括「翻译后的应用名」：清单里存的是包名，用户记的是
+         * 「抖音」而不是 {@code com.ss.android.ugc.aweme}，不翻译就等于搜不到。
+         */
+        boolean hit(RulesRemote.Entry e, String q) {
+            if (RulesRemote.matches(e, q)) {
+                return true;
+            }
+            for (int i = 0; i < e.apps.size(); i++) {
+                if (RulesRemote.containsIgnoreCase(appLabel(e.apps.get(i)), q)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** 「作用于 抖音、酷狗 等 6 个应用」；旧清单没 apps 就明说未标注。 */
+        String appsLine(RulesRemote.Entry e) {
+            if (e.apps.isEmpty()) {
+                return "未标注作用于哪个应用";
+            }
+            StringBuilder sb = new StringBuilder("作用于 ");
+            int max = 3;
+            for (int i = 0; i < e.apps.size() && i < max; i++) {
+                if (i > 0) {
+                    sb.append("、");
+                }
+                String label = appLabel(e.apps.get(i));
+                sb.append(label != null ? label : shorten(e.apps.get(i)));
+            }
+            if (e.apps.size() > max) {
+                sb.append(" 等 ").append(e.apps.size()).append(" 个应用");
+            }
+            return sb.toString();
+        }
+
+        /** 查不到应用名时显示包名：截短，否则 com.xxx.yyy.zzz 会把这一行撑满 */
+        String shorten(String pkg) {
+            if (pkg == null) {
+                return "?";
+            }
+            return pkg.length() <= 22 ? pkg : pkg.substring(0, 20) + "…";
         }
 
         void showHint(String text) {
@@ -581,6 +697,7 @@ public final class RulesCenterPage {
                             e.name = name;
                             e.desc = "";
                             e.count = built.accepted.size();
+                            e.apps.addAll(built.apps);
                             e.version = nextVersion(e.id);
                             e.updatedAt = RulesRemote.today();
                             StringBuilder sb = new StringBuilder(RulesRemote.upload(token, e, built.json));

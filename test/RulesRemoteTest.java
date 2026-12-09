@@ -34,6 +34,7 @@ public final class RulesRemoteTest {
     public static void main(String[] args) {
         testParseIndex();
         testParseIndexBroken();
+        testAppsAndSearch();
         testJoinPath();
         testSlug();
         testToday();
@@ -53,7 +54,8 @@ public final class RulesRemoteTest {
     private static void testParseIndex() {
         String json = "{\"schema\":1,\"packs\":["
                 + "{\"id\":\"a\",\"name\":\"甲\",\"file\":\"packs/a.json\",\"version\":3,\"count\":7,"
-                + "\"updatedAt\":\"2026-12-08\",\"desc\":\"说明\"},"
+                + "\"updatedAt\":\"2026-12-08\",\"desc\":\"说明\","
+                + "\"apps\":[\"com.douyin\",\"com.kugou\"]},"
                 + "{\"id\":\"b\",\"file\":\"packs/b.json\"}]}";
         try {
             RulesRemote.Index idx = RulesRemote.parseIndex(json);
@@ -64,9 +66,13 @@ public final class RulesRemoteTest {
             eq("file 取到", "packs/a.json", a.file);
             eq("version 取到", "3", String.valueOf(a.version));
             eq("count 取到", "7", String.valueOf(a.count));
+            eq("apps 条数", "2", String.valueOf(a.apps.size()));
+            eq("apps 第一个", "com.douyin", a.apps.get(0));
+            eq("apps 第二个", "com.kugou", a.apps.get(1));
             check("副标题含条数与日期", a.subtitle().contains("7 条") && a.subtitle().contains("12/08"));
             RulesRemote.Entry b = idx.find("b");
             check("缺省字段有兜底", b != null && b.version == 1 && b.name.isEmpty());
+            check("旧清单没有 apps 时是空列表（不报错）", b.apps.isEmpty());
         } catch (Throwable th) {
             check("正常清单不该抛：" + th, false);
         }
@@ -97,6 +103,55 @@ public final class RulesRemoteTest {
             eq("同 id 保留先出现的", "packs/x.json", idx.find("x").file);
         } catch (Throwable th) {
             check("单条坏不该整体失败：" + th, false);
+        }
+    }
+
+    // ---------------- 作用于哪些应用 / 搜索 ----------------
+
+    /**
+     * 列表上的两件事：说清「管哪个 App」、能搜。
+     *
+     * <p>apps 必须走清单而不是下载后现算：列表要在不拉包的情况下显示应用，
+     * 否则每开一次页面就得下载几十个包。
+     */
+    private static void testAppsAndSearch() {
+        List<Rules.Rule> pool = new ArrayList<Rules.Rule>();
+        pool.add(rule("com.a", "com.x", "com.x.A1", false));
+        pool.add(rule("com.b", "com.y", "com.y.B1", false));
+        pool.add(rule("com.a", "com.z", "com.z.C1", false));   // 与第一条同应用
+        pool.add(rule("", "com.q", "com.q.Q1", false));        // src 空：不进 apps
+        List<String> apps = RulesRemote.appsOf(pool);
+        eq("apps 去重后两个", "2", String.valueOf(apps.size()));
+        eq("apps 保序：第一个", "com.a", apps.get(0));
+        eq("apps 保序：第二个", "com.b", apps.get(1));
+
+        RulesRemote.Built built = RulesRemote.buildPack("测试", "我", "2026-12-08", pool);
+        eq("打包结果也带 apps", "2", String.valueOf(built.apps.size()));
+        eq("打包结果的 apps 与规则一致", "com.b", built.apps.get(1));
+
+        RulesRemote.Entry e = new RulesRemote.Entry();
+        e.id = "bodian-ads";
+        e.name = "波点广告拦截";
+        e.file = "packs/bodian-ads.json";
+        e.desc = "拦掉激励视频";
+        e.apps.add("cn.wenyu.bodian");
+        check("按应用包名能搜", RulesRemote.matches(e, "wenyu"));
+        check("按包 id 能搜", RulesRemote.matches(e, "bodian"));
+        check("按说明能搜", RulesRemote.matches(e, "激励"));
+        check("大小写不敏感", RulesRemote.matches(e, "BODIAN"));
+        check("空词等于不筛选", RulesRemote.matches(e, "   "));
+        check("不沾边就是 false", !RulesRemote.matches(e, "抖音"));
+        check("null 查询词不炸", RulesRemote.matches(e, null));
+
+        RulesRemote.Index idx = new RulesRemote.Index();
+        idx.packs.add(e);
+        String json = RulesRemote.toJson(idx);
+        try {
+            RulesRemote.Index back = RulesRemote.parseIndex(json);
+            eq("apps 写出去还能读回来：条数", "1", String.valueOf(back.packs.get(0).apps.size()));
+            eq("apps 写出去还能读回来：值", "cn.wenyu.bodian", back.packs.get(0).apps.get(0));
+        } catch (Throwable th) {
+            check("apps 往返不该抛：" + th, false);
         }
     }
 
@@ -235,6 +290,10 @@ public final class RulesRemoteTest {
                     PackSpec.Parsed p = PackSpec.parseStrict(pack);
                     check("包 " + e.id + " 的条数与清单一致（清单 " + e.count + "，实际 "
                             + p.accepted.size() + "）", p.accepted.size() == e.count);
+                    if (!e.apps.isEmpty()) {
+                        check("清单的 apps 与包里的 src 对得上：" + e.id,
+                                RulesRemote.appsOf(p.accepted).equals(e.apps));
+                    }
                 } catch (PackSpec.PackException pe) {
                     check("包 " + e.id + " 必须能被严格解析：" + pe.code, false);
                 }

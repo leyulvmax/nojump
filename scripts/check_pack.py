@@ -3,8 +3,9 @@
 
 设计上的三条硬要求（都是踩过的）：
 
-1. **不直接改 main**：只写工作区，由 workflow 开 PR。任何人都能提 Issue，
-   直接合 main 等于让陌生人往所有人的规则里写东西。
+1. **校验通过就直接入库**：workflow 不再开 PR 等人点合并。去掉的只是「人」，
+   不是校验 —— 任何人都能提 Issue，不验格式就收，坏包会让所有人拉取失败。
+   代价是陌生人有账号就能写，只能靠下面的判据 + 包级上限挡。
 2. **判据只认「拦截」**：`allow` 必须为 false。放行规则一旦混进来，用户会被静默
    带去支付页还以为是软件正常行为。
 3. **act 不收 `*`**：整应用规则不进包（与 App 端 PackSpec 的 ERR_ACT_WHOLE_APP 对齐）。
@@ -19,6 +20,8 @@ import unicodedata
 
 NAME = re.compile(r'^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$')
 MAX_RULES = 100
+# 与 App 端 RulesRemote.MAX_APPS 同口径：清单只是索引，不是全量应用列表
+MAX_APPS = 40
 
 
 def die(msg):
@@ -154,8 +157,28 @@ def main():
     pack.setdefault("author", "GitHub 用户")
     pack.setdefault("updated", os.environ.get("TODAY") or datetime.date.today().isoformat())
 
+    old_path = "rules/packs/%s.json" % pid
+    old_pack = None
+    if os.path.exists(old_path):
+        try:
+            with open(old_path, encoding="utf-8") as f:
+                old_pack = json.load(f)
+        except Exception:
+            old_pack = None
+
+    def finish():
+        with open(os.environ.get("OUT", "pack_id.txt"), "w", encoding="utf-8") as f:
+            f.write("%s\n%s\n%d\n" % (pid, name, len(rules)))
+
+    # 幂等：同一个 Issue 被编辑、或被重复打标签时，规则没变就不该产生新提交，
+    # 否则每一次触发都会把包版本 +1，列表里全是「第 N 版」而内容一模一样。
+    if old_pack and old_pack.get("rules") == rules and old_pack.get("name") == name:
+        finish()
+        print("no change id=%s issue=#%s" % (pid, number))
+        return
+
     os.makedirs("rules/packs", exist_ok=True)
-    with open("rules/packs/%s.json" % pid, "w", encoding="utf-8") as f:
+    with open(old_path, "w", encoding="utf-8") as f:
         json.dump(pack, f, ensure_ascii=False, indent=2)
         f.write("\n")
 
@@ -165,6 +188,14 @@ def main():
             idx = json.load(f)
     else:
         idx = {"schema": 1, "packs": []}
+
+    # 作用于哪些应用：取 src（「从哪个 App 跳出去」），去重保序。
+    # 列表要在不下载包的前提下说清「这个包管抖音还是管酷狗」，所以写进清单。
+    apps = []
+    for r in rules:
+        if r["src"] not in apps:
+            apps.append(r["src"])
+
     entry = {
         "id": pid,
         "name": name,
@@ -174,6 +205,8 @@ def main():
         "count": len(rules),
         "updatedAt": pack["updated"],
     }
+    if apps:
+        entry["apps"] = apps[:MAX_APPS]
     packs = [p for p in idx.get("packs", []) if p.get("id") != pid]
     old = next((p for p in idx.get("packs", []) if p.get("id") == pid), None)
     if old:
@@ -185,8 +218,7 @@ def main():
         json.dump(idx, f, ensure_ascii=False, indent=2)
         f.write("\n")
 
-    with open(os.environ.get("OUT", "pack_id.txt"), "w", encoding="utf-8") as f:
-        f.write("%s\n%s\n%d\n" % (pid, name, len(rules)))
+    finish()
     print("ok id=%s name=%s rules=%d issue=#%s" % (pid, name, len(rules), number))
 
 

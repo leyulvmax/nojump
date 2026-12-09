@@ -1,21 +1,36 @@
 name: rules-pack
 
-# 别人提交规则包的路：Issue -> 校验 -> 自动开 PR（不直接进 main）。
+# 别人提交规则包的路：Issue -> 机器校验 -> 直接入库（没有人工审核）。
 #
-# 为什么不直接合：任何人都能开 Issue，直接合等于让陌生人往所有人的规则里写东西。
-# 开 PR 只多一步「维护者点合并」，但把「谁决定进了什么」留在了人这边。
+# 这里去掉的是「维护者点合并」这一步，不是校验本身：
+# 任何人都能开 Issue，如果连格式都不验就收，坏包会让所有人的「拉取」失败、
+# 或者把正常跳转静默拦掉。所以判据仍然只有 scripts/check_pack.py 那一套
+# （只收拦截规则、act 不收 *、host 只能是 *），过了就写进 main。
+#
+# 代价（必须知道）：有 GitHub 账号的人都能往这个公共库里写。
+# 挡不住恶意内容，只能靠包级上限（条数/体积）+ GitHub 自身的频率限制。
+# 出问题时的止损：删掉 rules/packs/<id>.json 并从 index.json 移除那一条，
+# App 端下一次刷新就看不到；已经拉过的用户可以在列表里「卸载」。
+#
+# 想恢复人工把关：把「直接入库」改回开 PR（push 分支 + gh pr create），
+# 再把 issues 事件的 label 收紧到只有维护者能打。
 
 on:
   issues:
     types: [opened, edited, labeled]
 
+# 同一个 Issue 连点两次、或两个 Issue 同时到，会抢着写 index.json。
+# 串行化比在脚本里加重试简单，也不会把 main 搞成半更新状态。
+concurrency:
+  group: rules-pack
+  cancel-in-progress: false
+
 permissions:
   contents: write
-  pull-requests: write
   issues: write
 
 jobs:
-  propose:
+  publish:
     if: contains(github.event.issue.labels.*.name, 'rules-pack')
     runs-on: ubuntu-latest
     steps:
@@ -29,38 +44,43 @@ jobs:
 
       - name: 校验并生成文件
         id: gen
-        env:
-          TODAY: ${{ github.run_id }}
         run: |
-          TODAY=$(date -u +%F)
-          export TODAY
+          export TODAY=$(date -u +%F)
           python3 scripts/check_pack.py
 
-      - name: 开 PR
-        id: pr
+      - name: 直接入库
+        id: pub
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          PID=$(sed -n 1p pack_id.txt)
           NAME=$(sed -n 2p pack_id.txt)
           N=${{ github.event.issue.number }}
-          BR="rules/pack-$N"
           git config user.name  "nojump-bot"
           git config user.email "bot@users.noreply.github.com"
-          git checkout -B "$BR"
-          git add rules/
-          if git diff --cached --quiet; then
-            echo "changed=0" >> "$GITHUB_OUTPUT"
-            exit 0
+          changed=0
+          # 每次都在最新的 main 上重放「写包 + 改清单」：
+          # 排队期间别人可能刚提交过，直接 push 会被拒；rebase 又会和 index.json 打架。
+          for i in 1 2 3; do
+            git fetch origin main
+            git reset --hard origin/main
+            python3 scripts/check_pack.py
+            git add rules/
+            if git diff --cached --quiet; then
+              break
+            fi
+            git commit -m "rules: 收录「$NAME」（来自 #$N）"
+            if git push origin HEAD:main; then
+              changed=1
+              break
+            fi
+            sleep 5
+          done
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          if [ "$changed" = "0" ] && [ "$i" = "3" ]; then
+            echo "::error::连续三次都没推上去（分支保护？）"
+            exit 1
           fi
-          git commit -m "rules: 收录「$NAME」（来自 #$N）"
-          git push -u origin "$BR" --force
-          gh pr create --base main --head "$BR" \
-            --title "规则包：$NAME" \
-            --body "来自 #$N，已通过格式校验（$PID）。合并后出现在 App 的规则中心列表里。Closes #$N" \
-            || gh pr edit "$BR" --body "来自 #$N（更新）"
-          echo "changed=1" >> "$GITHUB_OUTPUT"
 
       - name: 在 Issue 里回话
         if: always()
@@ -68,8 +88,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           N=${{ github.event.issue.number }}
-          if [ "${{ steps.pr.outputs.changed }}" = "1" ]; then
-            gh issue comment "$N" --body "✅ 校验通过，已生成 PR。维护者合并后就会出现在「规则中心」里。"
+          if [ "${{ steps.pub.outputs.changed }}" = "1" ]; then
+            gh issue comment "$N" --body "已通过校验并直接收录（没有人工审核这一步）。App 里打开「规则中心」刷新即可看到。"
+            gh issue close "$N"
           elif [ "${{ steps.gen.outcome }}" = "failure" ]; then
-            gh issue comment "$N" --body "❌ 校验没过，看上面那一步的日志（原因通常是：整应用规则 *、放行规则、或按域名过滤的规则）。改好再编辑本 Issue 即可重新触发。"
+            gh issue comment "$N" --body "校验没过，看上面那一步的日志（常见原因：整应用规则 *、放行规则、按域名过滤的规则）。改好再编辑本 Issue 就会重新触发。"
+          elif [ "${{ steps.pub.outcome }}" = "failure" ]; then
+            gh issue comment "$N" --body "校验过了，但写仓库失败（并发或分支保护）。维护者看一下 Actions 日志。"
+          else
+            gh issue comment "$N" --body "仓库里已经有同样的包，内容没变化，不用重复提交。"
           fi

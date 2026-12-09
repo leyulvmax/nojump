@@ -9,7 +9,10 @@
       "file": "packs/bodian-ads.json",
       "version": 1,
       "count": 2,
-      "updatedAt": "2026-12-08"
+      "updatedAt": "2026-12-08",
+      "apps": [
+        "cn.wenyu.bodian"
+      ]
     }
   ]
 }

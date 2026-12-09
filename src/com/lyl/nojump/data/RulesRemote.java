@@ -143,6 +143,14 @@ public final class RulesRemote {
         public int version = 1;
         public int count = 0;
         public String updatedAt = "";
+        /**
+         * 这个包作用于哪些应用：规则里发起跳转的包名，去重保序。
+         *
+         * <p>为什么存在清单里而不是下载后现算：列表要在<b>不下载任何包</b>的前提下
+         * 说清「这个包是管抖音的还是管酷狗的」，否则几十个包一列全是「N 条」，
+         * 用户只能靠包名猜。旧清单没有这个字段，读出来就是空列表（显示「未标注」）。
+         */
+        public final List<String> apps = new ArrayList<String>();
 
         public String subtitle() {
             StringBuilder sb = new StringBuilder();
@@ -360,10 +368,12 @@ public final class RulesRemote {
     // 打包（把本机规则变成可上传的包）
     // ------------------------------------------------------------------
 
-    /** 打包结果：能发的、被跳过的（带原因）。 */
+    /** 打包结果：能发的、被跳过的（带原因）、包作用于哪些应用。 */
     public static final class Built {
         public final List<Rules.Rule> accepted = new ArrayList<Rules.Rule>();
         public final List<String> skipped = new ArrayList<String>();
+        /** 进包规则涉及的发起应用（去重保序），写进清单的 apps 字段 */
+        public final List<String> apps = new ArrayList<String>();
         public String json = "";
     }
 
@@ -397,6 +407,7 @@ public final class RulesRemote {
             }
         }
         out.accepted.addAll(keep);
+        out.apps.addAll(appsOf(keep));
         if (!keep.isEmpty()) {
             out.json = packJson(name, author, updated, keep);
             // 整体再验一次：单条通过不代表整体通过（体积、字段总长是包级上限）
@@ -417,6 +428,32 @@ public final class RulesRemote {
     // ------------------------------------------------------------------
     // 上传前挑规则（按发起应用分组）
     // ------------------------------------------------------------------
+
+    /** 清单里每个包最多记这么多个应用：它只是索引，列全部会把清单撑大 */
+    public static final int MAX_APPS = 40;
+
+    /**
+     * 从一批规则里取「作用于哪些应用」。
+     *
+     * <p>取 {@code src}：一条规则说的是「从 src 跳到 dst」，用户问「这个包管哪个 App」
+     * 问的就是 src。空值和 {@code *} 跳过 —— 那是「所有应用」，写进列表没有信息量。
+     */
+    public static List<String> appsOf(List<Rules.Rule> rules) {
+        List<String> out = new ArrayList<String>();
+        if (rules == null) {
+            return out;
+        }
+        for (int i = 0; i < rules.size() && out.size() < MAX_APPS; i++) {
+            Rules.Rule r = rules.get(i);
+            if (r == null || r.src == null || r.src.length() == 0 || "*".equals(r.src)) {
+                continue;
+            }
+            if (!out.contains(r.src)) {
+                out.add(r.src);
+            }
+        }
+        return out;
+    }
 
     /**
      * 一个发起应用的规则桶。
@@ -617,6 +654,15 @@ public final class RulesRemote {
             e.version = o.optInt("version", 1);
             e.count = o.optInt("count", 0);
             e.updatedAt = o.optString("updatedAt", "");
+            JSONArray apps = o.optJSONArray("apps");
+            if (apps != null) {
+                for (int k = 0; k < apps.length() && e.apps.size() < MAX_APPS; k++) {
+                    String pkg = apps.optString(k, "");
+                    if (pkg.length() > 0 && !e.apps.contains(pkg)) {
+                        e.apps.add(pkg);        // 旧清单没有 apps：读成空列表，不报错
+                    }
+                }
+            }
             if (e.id.length() == 0 || e.file.length() == 0) {
                 continue;                       // 缺 id/file 的条目没法用，跳过而不是整体失败
             }
@@ -628,7 +674,8 @@ public final class RulesRemote {
         return index;
     }
 
-    private static String toJson(Index index) {
+    /** 序列化清单（上传时写回、测试里做往返校验）。 */
+    public static String toJson(Index index) {
         try {
             JSONObject top = new JSONObject();
             top.put("schema", 1);
@@ -644,6 +691,13 @@ public final class RulesRemote {
                 o.put("version", e.version);
                 o.put("count", e.count);
                 o.put("updatedAt", e.updatedAt);
+                if (e.apps != null && !e.apps.isEmpty()) {
+                    JSONArray apps = new JSONArray();
+                    for (int k = 0; k < e.apps.size() && k < MAX_APPS; k++) {
+                        apps.put(e.apps.get(k));
+                    }
+                    o.put("apps", apps);
+                }
                 arr.put(o);
             }
             top.put("packs", arr);
@@ -653,9 +707,50 @@ public final class RulesRemote {
         }
     }
 
+    /**
+     * 清单条目的检索串：包名、id、说明、作用于的应用包名，统一小写。
+     *
+     * <p>搜索是<b>本地过滤</b>：清单只有几十条，输入框每敲一个字就回源一次，
+     * 既慢又会把 CDN 打到限流。
+     */
+    public static String searchKey(Entry e) {
+        if (e == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(e.name == null ? "" : e.name).append('\n')
+                .append(e.id == null ? "" : e.id).append('\n')
+                .append(e.desc == null ? "" : e.desc);
+        for (int i = 0; i < e.apps.size(); i++) {
+            sb.append('\n').append(e.apps.get(i));
+        }
+        return sb.toString().toLowerCase(java.util.Locale.US);
+    }
+
+    /** 这条清单是否匹配搜索词（空词 = 全匹配）。 */
+    public static boolean matches(Entry e, String query) {
+        String q = query == null ? "" : query.trim();
+        if (q.length() == 0) {
+            return true;
+        }
+        return containsIgnoreCase(searchKey(e), q);
+    }
+
+    /** 大小写不敏感包含：给 UI 把「翻译后的应用名」也加进匹配范围用。 */
+    public static boolean containsIgnoreCase(String haystack, String needle) {
+        if (haystack == null || needle == null) {
+            return false;
+        }
+        String n = needle.trim();
+        if (n.length() == 0) {
+            return true;
+        }
+        return haystack.toLowerCase(java.util.Locale.US)
+                .contains(n.toLowerCase(java.util.Locale.US));
+    }
+
     /** 今天是哪天（yyyy-MM-dd）。包里的 updated 字段只认这个格式。 */
-    public static String today() {
-        java.text.SimpleDateFormat f =
+    public static String today() {        java.text.SimpleDateFormat f =
                 new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US);
         return f.format(new java.util.Date());
     }
