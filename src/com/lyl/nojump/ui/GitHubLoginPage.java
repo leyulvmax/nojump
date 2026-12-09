@@ -23,8 +23,13 @@ import com.lyl.nojump.data.GitHubAuth;
  * token，页面自己关掉。"以后每次提交都不用再出去" 才是重点，登录这一次免不了要走浏览器：
  * 塞进内置 WebView 反而要重输密码 + 过两步验证，GitHub 对内嵌浏览器的登录还有风控。
  *
- * <p>轮询在后台线程里跑。页面被关掉（或 Activity 被系统收走）时 {@link #closed} 置位，
+ * <p>轮询在后台线程里跑。页面被关掉（或 Activity 被系统收走）时 {@link Page#closed} 置位，
  * 线程下一轮自己退出 —— 不 cancel 定时器就得防着「页面已经摘掉了还在往里写文字」。
+ *
+ * <p><b>断线要能续上</b>：人去浏览器输码那几分钟，App 可能被系统收走，线程跟着消失。
+ * 所以设备码流程会存进 prefs（{@link GitHubAuth#savePending}）；重开这一页、或者从后台
+ * 回到前台时（{@link GitHubAuth#resumePending}）接着用同一串码去问，而不是重新申请 ——
+ * 重新申请会让用户刚输进去的那串码立刻作废，表现就是「明明授权了，还是未登录」。
  */
 public final class GitHubLoginPage {
 
@@ -52,6 +57,7 @@ public final class GitHubLoginPage {
         private final TextView status;
         private final TextView open;
         private final TextView retry;
+        private final TextView check;
         private final LinearLayout codeBlock;
 
         /** 页面已关：后台轮询循环靠它退出 */
@@ -69,6 +75,7 @@ public final class GitHubLoginPage {
             this.status = UiKit.text(act, "", 12.5f, UiKit.INK3, false);
             this.open = UiKit.button(act, "打开 GitHub 授权页", true);
             this.retry = UiKit.button(act, "重新获取验证码", false);
+            this.check = UiKit.text(act, "已经授权了？点这里立即检查", 12.0f, UiKit.ACCENT_INK, false);
             this.codeBlock = UiKit.column(act);
         }
 
@@ -157,6 +164,8 @@ public final class GitHubLoginPage {
                         return;
                     }
                     GitHubAuth.setClientId(act, id);
+                    // 换了 client id，之前那串码就作废了
+                    GitHubAuth.clearPending(act);
                     // 这份界面是按「没 client id」搭的，改完重开一页，直接进授权流程
                     page.close();
                     new Page(act, root, iTop, iBottom, onChanged).build();
@@ -197,7 +206,7 @@ public final class GitHubLoginPage {
                 @Override
                 public void onClick(View v) {
                     String s = code.getText() == null ? "" : code.getText().toString();
-                    if (s.length() == 0 || "…".equals(s)) {
+                    if (s.length() == 0 || "…".equals(s) || "—".equals(s)) {
                         return;
                     }
                     copy(s);
@@ -229,10 +238,22 @@ public final class GitHubLoginPage {
             retry.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
+                    // 用户明确要新的码：作废旧的，重新申请
+                    GitHubAuth.clearPending(act);
                     retry.setVisibility(View.GONE);
                     startFlow();
                 }
             });
+
+            check.setGravity(android.view.Gravity.CENTER);
+            check.setPadding(0, UiKit.dp(act, 12.0f), 0, 0);
+            check.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    checkNow();
+                }
+            });
+            card.addView(check, new LinearLayout.LayoutParams(-1, -2));
 
             // 填错/换 App 时得能改回来 —— 没有这个入口，prefs 里那个错 id 就永远赖着
             TextView changeId = UiKit.text(act, "更换 client id", 12.0f, UiKit.INK3, false);
@@ -242,6 +263,7 @@ public final class GitHubLoginPage {
                 @Override
                 public void onClick(View v) {
                     GitHubAuth.setClientId(act, "");
+                    GitHubAuth.clearPending(act);
                     page.close();
                     new Page(act, root, iTop, iBottom, onChanged).build();
                 }
@@ -249,7 +271,17 @@ public final class GitHubLoginPage {
 
             box.addView(card, new LinearLayout.LayoutParams(-1, -2));
             box.addView(changeId, new LinearLayout.LayoutParams(-1, -2));
-            startFlow();
+
+            // 上一次没走完的流程（页被关过、或者人从浏览器回来时进程已经重启）：
+            // 接着用同一串码问，不再申请新的 —— 新码会让用户刚输的那串立刻作废。
+            GitHubAuth.Pending pend = GitHubAuth.pending(act);
+            if (pend != null && pend.userCode.length() > 0) {
+                code.setText(pend.userCode);
+                status.setText("继续用刚才那串码（还没过期），在授权页确认后这里会自动完成");
+                loop(pend.clientId, pend.deviceCode, pend.interval, pend.until);
+            } else {
+                startFlow();
+            }
         }
 
         /**
@@ -276,6 +308,8 @@ public final class GitHubLoginPage {
                 step(card, "1", "点「打开 GitHub 授权页」，没登录过 GitHub 的话先登录。", 0);
                 step(card, "2", "把上面那 8 位码输进去，Continue → Authorize。", 8);
                 step(card, "3", "回这一页等状态变成「已登录」；码过期就点「重新获取验证码」。", 8);
+                card.addView(small("连不上 github.com 时这里会直接写出来 —— 那多半是网络，不是码错了。"
+                        + "换 Wi-Fi 再点「重新获取验证码」即可。"), lp(12.0f));
             }
             return card;
         }
@@ -312,6 +346,8 @@ public final class GitHubLoginPage {
                 public void run() {
                     try {
                         final GitHubAuth.Device d = GitHubAuth.start(cid);
+                        // 存下来：页面被收走、进程被杀之后还能接着问同一串码
+                        GitHubAuth.savePending(act, cid, d);
                         ui(new Runnable() {
                             @Override
                             public void run() {
@@ -319,9 +355,10 @@ public final class GitHubLoginPage {
                                 status.setText("在授权页输入上面的码，这里会自动完成");
                             }
                         });
-                        loop(cid, d);
+                        loop(cid, d.deviceCode, d.interval,
+                                System.currentTimeMillis() + Math.max(60, d.expiresIn) * 1000L);
                     } catch (Throwable th) {
-                        final String msg = word(th);
+                        final String msg = GitHubAuth.netErrorText(th);
                         ui(new Runnable() {
                             @Override
                             public void run() {
@@ -335,11 +372,13 @@ public final class GitHubLoginPage {
             }, "gh-device").start();
         }
 
-        void loop(String cid, GitHubAuth.Device d) {
-            int wait = d.interval;
-            long until = System.currentTimeMillis() + d.expiresIn * 1000L;
+        void loop(String cid, String deviceCode, int interval, long until) {
+            int wait = interval <= 0 ? 5 : interval;
+            // 连续失败计数：只显示「等待确认」会让人以为它在动，其实早就连不上了
+            int fails = 0;
             while (!closed) {
                 if (System.currentTimeMillis() >= until) {
+                    GitHubAuth.clearPending(act);
                     ui(new Runnable() {
                         @Override
                         public void run() {
@@ -359,25 +398,30 @@ public final class GitHubLoginPage {
                 }
                 GitHubAuth.Poll p;
                 try {
-                    p = GitHubAuth.poll(cid, d.deviceCode);
+                    p = GitHubAuth.poll(cid, deviceCode);
+                    fails = 0;
                 } catch (Throwable th) {
-                    // 网络抖动不算失败：等一轮再试，14 分钟内都还有效
-                    continue;
-                }
-                if (GitHubAuth.OK.equals(p.status)) {
-                    final String token = p.token;
-                    final String login = GitHubAuth.whoami(token);
-                    GitHubAuth.save(act, token, login);
+                    fails++;
+                    final int n = fails;
+                    final String msg = GitHubAuth.netErrorText(th);
                     ui(new Runnable() {
                         @Override
                         public void run() {
-                            toast(login.length() == 0 ? "已登录" : "已登录 @" + login);
-                            if (onChanged != null) {
-                                onChanged.run();
+                            status.setText("第 " + n + " 次连不上：" + msg);
+                            if (n >= 2) {
+                                retry.setVisibility(View.VISIBLE);
                             }
-                            page.close();
                         }
                     });
+                    // 连续 8 次（约一分钟以上）就停手，别在死网络上空转到过期；
+                    // 存根还在，回前台或重开页面会自动接着问
+                    if (fails >= 8) {
+                        return;
+                    }
+                    continue;
+                }
+                if (GitHubAuth.OK.equals(p.status)) {
+                    finishLogin(p.token);
                     return;
                 }
                 if (GitHubAuth.SLOW_DOWN.equals(p.status)) {
@@ -395,6 +439,8 @@ public final class GitHubLoginPage {
                     });
                     continue;
                 }
+                // 过期 / 被拒绝 / 配置错：这些重试也没用，把原因说清楚
+                GitHubAuth.clearPending(act);
                 final String why = reasonOf(p.status, p.error);
                 ui(new Runnable() {
                     @Override
@@ -405,6 +451,80 @@ public final class GitHubLoginPage {
                 });
                 return;
             }
+        }
+
+        /**
+         * 手动查一次。
+         *
+         * <p>轮询线程可能已经停了（连续连不上、页面被关过、进程重启），
+         * 但人在浏览器里明明点了 Authorize —— 这时候不该让人再走一遍全流程。
+         */
+        void checkNow() {
+            final GitHubAuth.Pending p = GitHubAuth.pending(act);
+            if (p == null || p.deviceCode.length() == 0) {
+                status.setText("没有待确认的验证码了，点「重新获取验证码」重新开始");
+                retry.setVisibility(View.VISIBLE);
+                return;
+            }
+            status.setText("正在向 GitHub 确认…");
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        GitHubAuth.Poll r = GitHubAuth.poll(p.clientId, p.deviceCode);
+                        if (GitHubAuth.OK.equals(r.status)) {
+                            finishLogin(r.token);
+                        } else if (GitHubAuth.PENDING.equals(r.status)) {
+                            ui(new Runnable() {
+                                @Override
+                                public void run() {
+                                    status.setText("GitHub 还没收到你的授权：确认码输对了、"
+                                            + "并点了绿色的 Authorize 按钮");
+                                }
+                            });
+                        } else {
+                            if (GitHubAuth.EXPIRED.equals(r.status)
+                                    || GitHubAuth.DENIED.equals(r.status)) {
+                                GitHubAuth.clearPending(act);
+                            }
+                            final String why = reasonOf(r.status, r.error);
+                            ui(new Runnable() {
+                                @Override
+                                public void run() {
+                                    status.setText(why);
+                                    retry.setVisibility(View.VISIBLE);
+                                }
+                            });
+                        }
+                    } catch (Throwable th) {
+                        final String msg = GitHubAuth.netErrorText(th);
+                        ui(new Runnable() {
+                            @Override
+                            public void run() {
+                                status.setText("连不上：" + msg);
+                                retry.setVisibility(View.VISIBLE);
+                            }
+                        });
+                    }
+                }
+            }, "gh-check").start();
+        }
+
+        /** 拿到 token：存起来、清掉存根、通知调用方，然后关页 */
+        void finishLogin(String token) {
+            final String login = GitHubAuth.whoami(token);
+            GitHubAuth.save(act, token, login);
+            GitHubAuth.clearPending(act);
+            ui(new Runnable() {
+                @Override
+                public void run() {
+                    toast(login.length() == 0 ? "已登录" : "已登录 @" + login);
+                    if (onChanged != null) {
+                        onChanged.run();
+                    }
+                    page.close();
+                }
+            });
         }
 
         String reasonOf(String status, String error) {
@@ -486,11 +606,6 @@ public final class GitHubLoginPage {
             } catch (Throwable th) {
                 // Activity 不在了
             }
-        }
-
-        String word(Throwable th) {
-            String m = th.getMessage();
-            return m == null || m.length() == 0 ? th.getClass().getSimpleName() : m;
         }
     }
 }

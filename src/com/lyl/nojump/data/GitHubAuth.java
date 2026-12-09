@@ -2,6 +2,8 @@ package com.lyl.nojump.data;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -48,10 +50,27 @@ public final class GitHubAuth {
     private static final String TOKEN_URL = "https://github.com/login/oauth/access_token";
     private static final String API = "https://api.github.com";
 
+    /**
+     * 连 github.com 花多久算失败。
+     *
+     * <p>原来 8 秒 —— 国内移动网络下 TLS 握手 + 首次包经常就卡在这 8 秒的边缘，
+     * 于是「时好时坏」：偶尔能拿到码，多数时候直接 timeout。放宽到 15 秒，
+     * 代价只是真的断网时多等一会儿。
+     */
+    private static final int CONNECT_MS = 15000;
+    private static final int READ_MS = 20000;
+
     public static final String SP = "appjump_github";
     public static final String K_TOKEN = "token";
     public static final String K_LOGIN = "login";
     public static final String K_CLIENT = "client_id";
+    // 未完成的设备码流程：页面被关、进程被杀之后还能接着轮询，
+    // 不能让人在浏览器里授权完了、回来却从零开始
+    public static final String K_DCODE = "dev_code";
+    public static final String K_DCID = "dev_client";
+    public static final String K_DUSER = "dev_user_code";
+    public static final String K_DUNTIL = "dev_until";
+    public static final String K_DINTERVAL = "dev_interval";
 
     // 轮询状态，与 GitHub 的错误码一一对应，不要自己造词
     public static final String OK = "ok";
@@ -84,6 +103,15 @@ public final class GitHubAuth {
         public String status = "";
         public String token = "";
         public String error = "";
+    }
+
+    /** 存在本机的未完成设备码流程 */
+    public static final class Pending {
+        public String clientId = "";
+        public String deviceCode = "";
+        public String userCode = "";
+        public int interval = 5;
+        public long until;
     }
 
     /** 建好的 Issue。 */
@@ -149,6 +177,101 @@ public final class GitHubAuth {
     public static void save(Context c, String token, String login) {
         sp(c).edit().putString(K_TOKEN, token == null ? "" : token)
                 .putString(K_LOGIN, login == null ? "" : login).apply();
+    }
+
+    public static void savePending(Context c, String clientId, Device d) {
+        long until = System.currentTimeMillis() + Math.max(60, d.expiresIn) * 1000L;
+        sp(c).edit().putString(K_DCODE, d.deviceCode)
+                .putString(K_DCID, clientId == null ? "" : clientId)
+                .putString(K_DUSER, d.userCode)
+                .putLong(K_DUNTIL, until)
+                .putInt(K_DINTERVAL, d.interval).apply();
+    }
+
+    /** 还没过期的那次设备码流程；没有或已过期返回 null（过期的顺手清掉） */
+    public static Pending pending(Context c) {
+        try {
+            SharedPreferences p = sp(c);
+            String code = p.getString(K_DCODE, "");
+            if (code == null || code.length() == 0) {
+                return null;
+            }
+            long until = p.getLong(K_DUNTIL, 0L);
+            if (until <= System.currentTimeMillis()) {
+                clearPending(c);
+                return null;
+            }
+            Pending d = new Pending();
+            d.deviceCode = code;
+            d.clientId = p.getString(K_DCID, "");
+            d.userCode = p.getString(K_DUSER, "");
+            d.interval = p.getInt(K_DINTERVAL, 5);
+            d.until = until;
+            return d;
+        } catch (Throwable th) {
+            return null;
+        }
+    }
+
+    public static void clearPending(Context c) {
+        sp(c).edit().remove(K_DCODE).remove(K_DCID).remove(K_DUSER)
+                .remove(K_DUNTIL).remove(K_DINTERVAL).apply();
+    }
+
+    /** 登录状态变了要通知谁（规则中心的「GitHub 账号」那一行）。页面关掉时记得清空。 */
+    private static volatile Runnable listener;
+
+    public static void setListener(Runnable r) {
+        listener = r;
+    }
+
+    static void notifyChanged() {
+        if (listener == null) {
+            return;
+        }
+        new Handler(Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                Runnable r = listener;
+                if (r != null) {
+                    r.run();
+                }
+            }
+        });
+    }
+
+    /**
+     * 回到前台时补一次轮询。
+     *
+     * <p>人去浏览器输码的那几分钟里，App 可能被系统收走（页面没了、甚至进程没了），
+     * 原来跑在页面线程里的轮询就跟着消失 —— 回来一看永远「未登录」，其实授权早成功了。
+     * 这里用存下来的 device_code 主动问一次 GitHub：成了就直接存 token。
+     */
+    public static void resumePending(final Context app, final boolean notify) {
+        final Pending p = pending(app);
+        if (p == null || p.deviceCode.length() == 0 || p.clientId.length() == 0) {
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Poll r = poll(p.clientId, p.deviceCode);
+                    if (OK.equals(r.status)) {
+                        String login = whoami(r.token);
+                        save(app, r.token, login);
+                        clearPending(app);
+                        if (notify) {
+                            notifyChanged();
+                        }
+                    } else if (EXPIRED.equals(r.status) || DENIED.equals(r.status)) {
+                        clearPending(app);
+                    }
+                } catch (Throwable th) {
+                    // 网络不通就留着，下次回前台再试 —— 别把用户刚输过的授权弄丢
+                }
+            }
+        }, "gh-resume").start();
     }
 
     /** 退出登录：把 token 从本机删干净。GitHub 那边的授权还在，要去网页撤销才算彻底。 */
@@ -295,6 +418,28 @@ public final class GitHubAuth {
         return sb.toString();
     }
 
+    /**
+     * 网络异常翻成能看懂的话。
+     *
+     * <p>原来直接把 {@code failed to connect to github.com/57.155.223.240 (port 443) from
+     * /10.163.232.103 (port 59158) after 8000ms} 摆在状态行上 —— 信息是对的，
+     * 但没人能从里面读出「换 Wi-Fi 就好了」。
+     */
+    public static String netErrorText(Throwable th) {
+        String m = th == null || th.getMessage() == null ? "" : th.getMessage();
+        String low = m.toLowerCase();
+        if (low.contains("timeout") || low.contains("timed out")
+                || low.contains("failed to connect") || low.contains("connection")
+                || low.contains("unreachable") || low.contains("refused")
+                || low.contains("socket") || low.contains("host")) {
+            return "连不上 github.com（超时或被网络挡住了）。换 Wi-Fi 或稍后再试。";
+        }
+        if (m.length() == 0) {
+            return th == null ? "网络异常" : th.getClass().getSimpleName();
+        }
+        return m;
+    }
+
     /** 状态码换成能看懂的话。422 一般是正文过长或标签不存在。 */
     public static String issueError(int code, String body) {
         String detail = "";
@@ -325,8 +470,8 @@ public final class GitHubAuth {
 
     private static String post(String url, String form) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        c.setConnectTimeout(8000);
-        c.setReadTimeout(15000);
+        c.setConnectTimeout(CONNECT_MS);
+        c.setReadTimeout(READ_MS);
         c.setRequestMethod("POST");
         c.setDoOutput(true);
         c.setRequestProperty("Accept", "application/json");
@@ -362,8 +507,8 @@ public final class GitHubAuth {
     private static HttpURLConnection open(String url, String method, String token, String body)
             throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        c.setConnectTimeout(8000);
-        c.setReadTimeout(20000);
+        c.setConnectTimeout(CONNECT_MS);
+        c.setReadTimeout(25000);
         c.setRequestMethod(method);
         c.setRequestProperty("Accept", "application/vnd.github+json");
         c.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");

@@ -40,6 +40,7 @@ import com.lyl.nojump.core.HookStatus;
 import com.lyl.nojump.core.RuleAudit;
 import com.lyl.nojump.core.Rules;
 import com.lyl.nojump.core.UpdateChecker;
+import com.lyl.nojump.data.GitHubAuth;
 import com.lyl.nojump.data.LiveSync;
 import com.lyl.nojump.data.RuleFile;
 import com.lyl.nojump.data.RulesRepo;
@@ -2974,6 +2975,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // 从浏览器回来：上一次设备码流程可能还挂着（页面甚至整个进程被系统收走过）。
+        // 这里用存下来的 device_code 补问一次，成了就直接落 token ——
+        // 少了这一步，人明明在网页上点了 Authorize，回来还是「未登录」。
+        GitHubAuth.resumePending(getApplicationContext(), true);
         boolean skipPrompt = suppressNextResume;
         suppressNextResume = false;
         boolean reopened = this.leftApp;
