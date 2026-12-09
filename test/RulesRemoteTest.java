@@ -37,6 +37,7 @@ public final class RulesRemoteTest {
         testJoinPath();
         testSlug();
         testToday();
+        testGroupBySrc();
         testBuildPackFilters();
         testBuildPackJsonParses();
         testRepoFiles();
@@ -122,6 +123,49 @@ public final class RulesRemoteTest {
     private static void testToday() {
         check("today() 是 yyyy-MM-dd：" + RulesRemote.today(),
                 RulesRemote.today().matches("\\d{4}-\\d{2}-\\d{2}"));
+    }
+
+    // ---------------- 上传前挑规则 ----------------
+
+    /**
+     * 分组是"挑着发"的基础：组错了等于让人选错范围。
+     */
+    private static void testGroupBySrc() {
+        List<Rules.Rule> pool = new ArrayList<Rules.Rule>();
+        pool.add(rule("com.a", "com.x", "com.x.A1", false));
+        pool.add(rule("com.b", "com.y", "com.y.B1", false));
+        pool.add(rule("com.a", "com.x", "com.x.A2", false));   // 与第一条同组
+        pool.add(rule("com.b", "com.y", "*", false));          // 整应用：能看见，但发不了
+        pool.add(rule("com.b", "com.z", "com.z.B1", true));    // 放行：也发不了
+        Rules.Rule noSrc = rule("", "com.q", "com.q.Q1", false);
+        pool.add(noSrc);
+
+        List<RulesRemote.SrcGroup> gs = RulesRemote.groupBySrc(pool);
+        eq("分了几组", "3", String.valueOf(gs.size()));
+        eq("顺序按首次出现：第一组", "com.a", gs.get(0).pkg);
+        eq("同一应用聚到一起", "2", String.valueOf(gs.get(0).size()));
+        eq("整组都能发", "2", String.valueOf(gs.get(0).usable));
+        eq("跳向的目标数不重复计算", "1", String.valueOf(gs.get(0).targets));
+
+        eq("第二组", "com.b", gs.get(1).pkg);
+        eq("三条归一组", "3", String.valueOf(gs.get(1).size()));
+        eq("其中只有一条能进包（整应用 / 放行被挡）", "1",
+                String.valueOf(gs.get(1).usable));
+        eq("两个不同目标", "2", String.valueOf(gs.get(1).targets));
+
+        eq("src 为空的单列一组", RulesRemote.PKG_UNKNOWN, gs.get(2).pkg);
+
+        eq("空输入不炸", "0",
+                String.valueOf(RulesRemote.groupBySrc(new ArrayList<Rules.Rule>()).size()));
+        eq("null 不炸", "0", String.valueOf(RulesRemote.groupBySrc(null).size()));
+
+        // 只发"选中的组"时，条数应当就是该组的全部规则
+        List<Rules.Rule> onlyB = new ArrayList<Rules.Rule>();
+        onlyB.addAll(gs.get(1).rules);
+        eq("选中一组打包时只看这一组", "3", String.valueOf(onlyB.size()));
+        RulesRemote.Built built = RulesRemote.buildPack("只有 b", "我", "2026-12-08", onlyB);
+        eq("b 组里能发的只有 1 条", "1", String.valueOf(built.accepted.size()));
+        check("被挡的 2 条有原因", built.skipped.size() == 2);
     }
 
     // ---------------- 打包 ----------------

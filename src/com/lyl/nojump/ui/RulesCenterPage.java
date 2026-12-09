@@ -109,7 +109,7 @@ public final class RulesCenterPage {
             upCard.setPadding(UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f),
                     UiKit.dp(act, 16.0f), UiKit.dp(act, 4.0f));
             upCard.addView(UiKit.text(act,
-                    "把本机规则打包成规则包，提交到仓库 rules/ 下，别人在列表里就能拉到。\n"
+                    "先挑要发出去的应用，再打包提交到仓库 rules/ 下 —— 本机规则不一定都想给别人。\n"
                             + "整应用规则（页面填 *）、放行规则、按域名过滤的规则放不进包，会在结果里列出来。",
                     12.5f, UiKit.INK3, false), new LinearLayout.LayoutParams(-1, -2));
             LinearLayout.LayoutParams upLp = new LinearLayout.LayoutParams(-1, -2);
@@ -125,7 +125,7 @@ public final class RulesCenterPage {
             submit.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    askName(true);
+                    pickRules(true);
                 }
             });
 
@@ -178,7 +178,7 @@ public final class RulesCenterPage {
             upload.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    askName(false);
+                    pickRules(false);
                 }
             });
             page.action("刷新", UiKit.ACCENT, true, new Runnable() {
@@ -331,7 +331,203 @@ public final class RulesCenterPage {
 
         // ---------------- 上传 ----------------
 
-        void askName(final boolean submitMode) {
+        /**
+         * 上传前先挑规则：按发起应用分组，勾选哪些发出去。
+         *
+         * <p><b>为什么要这一步</b>：本机规则是给人自己用的，里面往往有临时调试的、
+         * 只对自己那几个 App 有意义的、或者涉及隐私的条目。以前一按就把整份规则传上去，
+         * 等于默认"我有的都愿意公开"，这个默认不对。
+         *
+         * <p>默认勾选"能进包的组"：想全发的人按一下「下一步」就行，不想发的再取消。
+         */
+        void pickRules(final boolean submitMode) {
+            final List<RulesRemote.SrcGroup> groups;
+            try {
+                Rules all = RulesRepo.load(act);
+                groups = RulesRemote.groupBySrc(new ArrayList<Rules.Rule>(all.rules));
+            } catch (Throwable th) {
+                result.setText("读本机规则失败：" + msg(th));
+                return;
+            }
+            if (groups.isEmpty()) {
+                result.setText("本机还没有规则，没什么可发的。");
+                return;
+            }
+
+            final java.util.LinkedHashSet<String> picked = new java.util.LinkedHashSet<String>();
+            final LinearLayout col = UiKit.column(act);
+            final TextView summary = UiKit.text(act, "", 12.5f, UiKit.INK3, false);
+
+            final Runnable refresh = new Runnable() {
+                @Override
+                public void run() {
+                    int rules = 0;
+                    int usable = 0;
+                    for (int i = 0; i < groups.size(); i++) {
+                        RulesRemote.SrcGroup g = groups.get(i);
+                        if (picked.contains(g.pkg)) {
+                            rules += g.size();
+                            usable += g.usable;
+                        }
+                    }
+                    summary.setText("已选 " + picked.size() + " 个应用 · " + rules
+                            + " 条规则，其中 " + usable + " 条能进包");
+                }
+            };
+
+            final java.util.Map<String, TextView> pills =
+                    new java.util.LinkedHashMap<String, TextView>();
+
+            for (int i = 0; i < groups.size(); i++) {
+                final RulesRemote.SrcGroup g = groups.get(i);
+                final String title = appLabel(g.pkg);
+                // 「多少条能发」必须排在最前：副标题只有一行，后面的会被省略号吃掉，
+                // 而"这组一条都发不了"恰恰是用户最需要先看到的（真机上踩到过）。
+                final StringBuilder sub = new StringBuilder();
+                sub.append(g.size()).append(" 条");
+                if (g.usable < g.size()) {
+                    sub.append(" · 只能发 ").append(g.usable).append(" 条");
+                }
+                sub.append(" · 跳向 ").append(g.targets).append(" 个应用");
+                if (title != null) {
+                    sub.append("\n").append(g.pkg);
+                }
+                final TextView pill = UiKit.pill(act, "", 0, 0);
+                pills.put(g.pkg, pill);
+                final LinearLayout row = UiKit.settingRow(act, 0, false,
+                        title == null ? g.pkg : title, sub.toString(), pill);
+                if (i > 0) {
+                    col.addView(UiKit.divider(act, 12.0f));
+                }
+                col.addView(row, new LinearLayout.LayoutParams(-1, -2));
+                row.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (picked.contains(g.pkg)) {
+                            picked.remove(g.pkg);
+                        } else {
+                            picked.add(g.pkg);
+                        }
+                        paint(pill, picked.contains(g.pkg));
+                        refresh.run();
+                    }
+                });
+                paint(pill, false);
+            }
+
+            // 顶部：说明 + 两个批量操作
+            LinearLayout head = UiKit.row(act);
+            TextView allBtn = UiKit.pill(act, "全选能发的", UiKit.ACCENT_SOFT, UiKit.ACCENT_INK);
+            LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(-2, -2);
+            aLp.rightMargin = UiKit.dp(act, 8.0f);
+            head.addView(allBtn, aLp);
+            TextView noneBtn = UiKit.pill(act, "清空", UiKit.CARD_HI, UiKit.INK2);
+            head.addView(noneBtn, new LinearLayout.LayoutParams(-2, -2));
+            allBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    for (int i = 0; i < groups.size(); i++) {
+                        RulesRemote.SrcGroup g = groups.get(i);
+                        if (g.usable > 0) {
+                            picked.add(g.pkg);
+                            paint(pills.get(g.pkg), true);
+                        }
+                    }
+                    refresh.run();
+                }
+            });
+            noneBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    picked.clear();
+                    for (TextView pv : pills.values()) {
+                        paint(pv, false);
+                    }
+                    refresh.run();
+                }
+            });
+
+            LinearLayout body = UiKit.column(act);
+            int pad = UiKit.dp(act, 18.0f);
+            body.setPadding(pad, UiKit.dp(act, 8.0f), pad, UiKit.dp(act, 4.0f));
+            body.addView(head, new LinearLayout.LayoutParams(-1, -2));
+            body.addView(summary, top(10.0f));
+            body.addView(col, top(4.0f));
+
+            ScrollView sv = new ScrollView(act);
+            sv.addView(body, new FrameLayout.LayoutParams(-1, -2));
+            FrameLayout holder = new FrameLayout(act);
+            int h = Math.min(UiKit.dp(act, 430.0f), (int) (UiKit.screenHeight(act) * 0.45f));
+            holder.addView(sv, new FrameLayout.LayoutParams(-1, h));
+
+            // 默认全选"能进包的"：想全发的人一下就到下一步，不想发的再取消。
+            for (int i = 0; i < groups.size(); i++) {
+                if (groups.get(i).usable > 0) {
+                    picked.add(groups.get(i).pkg);
+                    paint(pills.get(groups.get(i).pkg), true);
+                }
+            }
+            refresh.run();
+
+            final AlertDialog dlg = new AlertDialog.Builder(act)
+                    .setTitle("要上传哪些应用的规则")
+                    .setView(holder)
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("下一步", null)
+                    .create();
+            dlg.show();
+            dlg.getButton(DialogInterface.BUTTON_POSITIVE)
+                    .setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            List<Rules.Rule> pool = new ArrayList<Rules.Rule>();
+                            for (int i = 0; i < groups.size(); i++) {
+                                RulesRemote.SrcGroup g = groups.get(i);
+                                if (picked.contains(g.pkg)) {
+                                    pool.addAll(g.rules);
+                                }
+                            }
+                            if (pool.isEmpty()) {
+                                Toast.makeText(act, "先选至少一个应用", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            dlg.dismiss();
+                            askName(submitMode, pool);
+                        }
+                    });
+        }
+
+        /** 勾选框：用 pill 画，跟页面其它按钮同一套颜色，不依赖系统 CheckBox 主题 */
+        void paint(TextView pill, boolean on) {
+            if (pill == null) {
+                return;
+            }
+            pill.setText(on ? "已选" : "选");
+            pill.setTextColor(on ? UiKit.ACCENT_INK : UiKit.INK3);
+            pill.setBackground(UiKit.tonal(act, on ? 1.0f : 0.55f,
+                    on ? UiKit.ACCENT_SOFT : UiKit.LINE_SOFT));
+        }
+
+        /** 包名 → 应用名；查不到（已卸载/无权限）就返回 null，让人看到包名 */
+        String appLabel(String pkg) {
+            if (pkg == null || pkg.length() == 0
+                    || RulesRemote.PKG_UNKNOWN.equals(pkg) || "*".equals(pkg)) {
+                return null;
+            }
+            try {
+                android.content.pm.PackageManager pm = act.getPackageManager();
+                android.content.pm.ApplicationInfo ai =
+                        pm.getApplicationInfo(pkg, 0);
+                CharSequence label = pm.getApplicationLabel(ai);
+                if (label != null && label.length() > 0) {
+                    return label.toString();
+                }
+            } catch (Throwable ignored) {
+            }
+            return null;
+        }
+
+        void askName(final boolean submitMode, final List<Rules.Rule> pool) {
             final EditText input = new EditText(act);
             input.setHint("例如：波点广告拦截");
             input.setSingleLine(true);
@@ -350,16 +546,16 @@ public final class RulesCenterPage {
                                 return;
                             }
                             if (submitMode) {
-                                doSubmit(name);
+                                doSubmit(name, pool);
                             } else {
-                                doUpload(name);
+                                doUpload(name, pool);
                             }
                         }
                     })
                     .show();
         }
 
-        void doUpload(final String name) {
+        void doUpload(final String name, final List<Rules.Rule> pool) {
             final String token = token();
             if (token.length() == 0) {
                 result.setText("先填 GitHub token（上面「GitHub token」那一行），"
@@ -373,8 +569,6 @@ public final class RulesCenterPage {
                 public void run() {
                     String text;
                     try {
-                        Rules all = RulesRepo.load(act);
-                        List<Rules.Rule> pool = new ArrayList<Rules.Rule>(all.rules);
                         RulesRemote.Built built = RulesRemote.buildPack(name, author(),
                                 RulesRemote.today(), pool);
                         if (built.accepted.isEmpty() || built.json.length() == 0) {
@@ -419,7 +613,7 @@ public final class RulesCenterPage {
          * 合并端由仓库里的 Action 校验后开 PR，维护者点一下合并 —— 不直接合 main，
          * 免得有人往所有人的规则里塞东西。
          */
-        void doSubmit(final String name) {
+        void doSubmit(final String name, final List<Rules.Rule> pool) {
             result.setText("正在打包…");
             new Thread(new Runnable() {
                 @Override
@@ -427,9 +621,8 @@ public final class RulesCenterPage {
                     String text;
                     String pack = null;
                     try {
-                        Rules all = RulesRepo.load(act);
                         RulesRemote.Built built = RulesRemote.buildPack(name, author(),
-                                RulesRemote.today(), new ArrayList<Rules.Rule>(all.rules));
+                                RulesRemote.today(), pool);
                         if (built.accepted.isEmpty() || built.json.length() == 0) {
                             StringBuilder sb = new StringBuilder("没有可提交的规则。");
                             appendSkipped(sb, built, 6);

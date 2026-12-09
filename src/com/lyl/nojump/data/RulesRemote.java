@@ -15,8 +15,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
-
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -413,8 +414,93 @@ public final class RulesRemote {
         return out;
     }
 
+    // ------------------------------------------------------------------
+    // 上传前挑规则（按发起应用分组）
+    // ------------------------------------------------------------------
+
+    /**
+     * 一个发起应用的规则桶。
+     *
+     * <p>为什么按 {@code src} 分而不是按包本身分：本机规则是一堆
+     * {@code src → dst / act} 的条目，用户心里记的是"哪个 App 往外跳"，
+     * 不是"这条属于哪个包"（本机自建的那批根本没有 group）。
+     */
+    public static final class SrcGroup {
+        public final String pkg;
+        /** 组内全部规则，保持本机顺序 */
+        public final List<Rules.Rule> rules = new ArrayList<Rules.Rule>();
+        /** 能进包的条数（其余是整应用/放行/域名过滤，见 {@link #whyNot}） */
+        public int usable;
+        /** 目标应用个数，用来区分"就一个目标"和"到处跳" */
+        public int targets;
+
+        SrcGroup(String pkg) {
+            this.pkg = pkg;
+        }
+
+        public int size() {
+            return rules.size();
+        }
+    }
+
+    /**
+     * 按发起应用把规则分组，供上传时勾选。
+     *
+     * <p>顺序按首次出现排（不排序）：用户刚编完的那批通常就在末尾，
+     * 打乱了反而找不到。空 {@code src} 归到 {@link #PKG_UNKNOWN}。
+     */
+    public static List<SrcGroup> groupBySrc(List<Rules.Rule> rules) {
+        List<SrcGroup> out = new ArrayList<SrcGroup>();
+        if (rules == null) {
+            return out;
+        }
+        Map<String, SrcGroup> byPkg = new LinkedHashMap<String, SrcGroup>();
+        for (int i = 0; i < rules.size(); i++) {
+            Rules.Rule r = rules.get(i);
+            if (r == null) {
+                continue;
+            }
+            String key = (r.src == null || r.src.length() == 0) ? PKG_UNKNOWN : r.src;
+            SrcGroup g = byPkg.get(key);
+            if (g == null) {
+                g = new SrcGroup(key);
+                byPkg.put(key, g);
+                out.add(g);
+            }
+            g.rules.add(r);
+            if (r.dst != null && r.dst.length() > 0) {
+                // targets 只是给人看的提示，重复计数没意义
+                if (!hasTarget(g, r.dst)) {
+                    g.targets++;
+                }
+            }
+        }
+        for (int i = 0; i < out.size(); i++) {
+            SrcGroup g = out.get(i);
+            for (int j = 0; j < g.rules.size(); j++) {
+                if (whyNot(g.rules.get(j)) == null) {
+                    g.usable++;
+                }
+            }
+        }
+        return out;
+    }
+
+    /** src 为空的规则归到这个桶（不改数据，只做展示） */
+    public static final String PKG_UNKNOWN = "(未指定来源)";
+
+    private static boolean hasTarget(SrcGroup g, String dst) {
+        for (int j = 0; j < g.rules.size() - 1; j++) {
+            String d = g.rules.get(j).dst;
+            if (d != null && d.equals(dst)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** 单条能不能进包；返回 null 表示能，否则返回人话原因。 */
-    static String whyNot(Rules.Rule r) {
+    public static String whyNot(Rules.Rule r) {
         if (r == null) {
             return "空条目";
         }
