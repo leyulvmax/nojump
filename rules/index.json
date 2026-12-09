@@ -3,6 +3,21 @@
   "updatedAt": "2026-12-08",
   "packs": [
     {
+      "id": "91",
+      "name": "91",
+      "desc": "",
+      "file": "packs/91.json",
+      "version": 1,
+      "count": 10,
+      "updatedAt": "2026-12-09",
+      "apps": [
+        "com.kugou.android",
+        "com.wrongchao.v2vpn",
+        "com.coolapk.market",
+        "com.xyhui"
+      ]
+    },
+    {
       "id": "bodian-ads",
       "name": "波点广告拦截",
       "desc": "拦掉波点跳到支付宝/微信/自家激励视频的广告页",
