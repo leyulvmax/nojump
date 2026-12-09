@@ -292,6 +292,10 @@ public final class RulesRemote {
      * 上传一个包，并把它登记进清单。两步的顺序是<b>先包后清单</b>：
      * 清单指向一个不存在的文件比「文件在但没登记」糟得多。
      *
+     * <p><b>App 界面不再调这个方法</b>：它要求填一个有 contents:write 的 token，
+     * 等于要求每个用户都是仓库协作者。界面上只留「提 Issue」那一条，这个方法保留给
+     * 自建源的维护者（或脚本）复用 —— 判据、顺序都在这里，删了反而要重写一遍。
+     *
      * @param token GitHub token（需要 contents:write）
      * @param meta  要登记的条目；{@code file} 由本方法填
      * @param packJson 包正文（必须已经过 {@link PackSpec#parseStrict}）

@@ -9,7 +9,6 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.net.Uri;
 import android.content.SharedPreferences;
-import android.text.InputType;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -30,10 +29,15 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 在线规则中心：拉取 + 上传。
+ * 在线规则中心：拉取 + 提交。
  *
- * <p>页面就两块：上面是仓库里的包（点「拉取」装进本机，已装的显示「卸载」），
- * 下面是把本机规则打包发回仓库。没有别的概念要学。
+ * <p>页面就两块：上面是仓库里的包（点「拉取」装进本机，已装的显示「卸载」，
+ * 带搜索框按包名/应用/说明本地过滤），下面是「打包并提交」——把本机规则打成包，
+ * 复制到剪贴板并打开仓库的 Issue 表单，由仓库里的 Action 校验后自动入库。
+ *
+ * <p>没有「填 token 直接写仓库」那条路了：它要求每个用户都是仓库协作者，
+ * 而绝大多数人只是想分享自己的规则。写仓库的能力留在 RulesRemote.upload 里，
+ * 给自建源的人用，界面不暴露。
  *
  * <p>几条实现上的硬约束，都是从真机踩出来的：
  * <ul>
@@ -45,9 +49,14 @@ import java.util.List;
  */
 public final class RulesCenterPage {
 
-    /** 上传 token 存这儿（只在本机 prefs 里，不上传、不进日志） */
+    /**
+     * 这个页面的 prefs（作者名、下载源）。
+     *
+     * <p>以前这里还存过 GitHub token：那版本让 App 直接调 Contents API 写仓库，
+     * 等于要求每个用户都是仓库协作者。现在只保留「提 Issue」一条通道，token 不再需要，
+     * 连输入框一起删掉 —— 留着空输入框只会让人以为不填就发不出去。
+     */
     private static final String SP = "appjump_rules_center";
-    private static final String K_TOKEN = "gh_token";
     private static final String K_AUTHOR = "author";
 
     private RulesCenterPage() {
@@ -58,7 +67,7 @@ public final class RulesCenterPage {
             return;
         }
         new Page(act, SubPage.open(act, root, iTop, iBottom, "规则中心",
-                "从仓库拉包装进本机，或者把本机规则打包发上去。")).build();
+                "从仓库拉包装进本机；想分享自己的规则就走「打包并提交」。")).build();
     }
 
     // ------------------------------------------------------------------
@@ -70,8 +79,6 @@ public final class RulesCenterPage {
         private final SubPage page;
         private final TextView status;
         private final TextView result;
-        private final TextView upload;
-        private final TextView tokenValue;
         private final LinearLayout listCard;
 
         private boolean loading;
@@ -84,8 +91,6 @@ public final class RulesCenterPage {
             this.page = page;
             this.status = UiKit.text(act, "", 12.5f, UiKit.INK3, false);
             this.result = UiKit.text(act, "还没有操作。", 13.0f, UiKit.INK2, false);
-            this.upload = UiKit.button(act, "上传本机规则", false);
-            this.tokenValue = UiKit.text(act, tokenSummary(), 12.5f, UiKit.INK3, false);
             this.listCard = UiKit.column(act);
         }
 
@@ -146,50 +151,29 @@ public final class RulesCenterPage {
 
             box.addView(listCard, new LinearLayout.LayoutParams(-1, -2));
 
-            box.addView(UiKit.section(act, "上传"), new LinearLayout.LayoutParams(-1, -2));
+            box.addView(UiKit.section(act, "分享本机规则"), new LinearLayout.LayoutParams(-1, -2));
             LinearLayout upCard = UiKit.column(act);
             upCard.setBackground(UiKit.card(act, 18.0f));
             upCard.setPadding(UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f),
-                    UiKit.dp(act, 16.0f), UiKit.dp(act, 4.0f));
+                    UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f));
             upCard.addView(UiKit.text(act,
                     "先挑要发出去的应用，再打包提交到仓库 rules/ 下 —— 本机规则不一定都想给别人。\n"
                             + "整应用规则（页面填 *）、放行规则、按域名过滤的规则放不进包，会在结果里列出来。",
                     12.5f, UiKit.INK3, false), new LinearLayout.LayoutParams(-1, -2));
-            LinearLayout.LayoutParams upLp = new LinearLayout.LayoutParams(-1, -2);
-            upLp.topMargin = UiKit.dp(act, 14.0f);
-            upCard.addView(upload, upLp);
 
-            // 没有写权限的人（绝大多数）走这条：包进剪贴板，打开 Issue 表单，粘贴提交。
-            // 不给 token 就传不了 —— 那等于要求每个用户都是仓库协作者，不现实。
-            final TextView submit = UiKit.button(act, "提交给别人合并（不需要写权限）", false);
+            // 唯一的上传通道：包进剪贴板，打开 Issue 表单，粘贴提交。
+            // 不直接写仓库（那需要 token + 写权限），也不在这里提 token 的事 ——
+            // 要填 token 就等于要求所有人都是协作者，那就不是「分享」了。
+            final TextView submit = UiKit.button(act, "打包并提交", false);
             LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
-            subLp.topMargin = UiKit.dp(act, 10.0f);
+            subLp.topMargin = UiKit.dp(act, 14.0f);
             upCard.addView(submit, subLp);
             submit.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    pickRules(true);
+                    pickRules();
                 }
             });
-
-            // 分隔线自己的 LayoutParams 是 (MATCH_PARENT, 0.7dp)，这里不能再塞一个
-            // WRAP_CONTENT 的进去 —— 一条没有内在高度的 View 在 ScrollView 里会被量成
-            // 上千像素，把整张卡片撑满一屏。要给间距就用 topMargin，别动高度。
-            View div = UiKit.divider(act, 0.0f);
-            LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
-                    -1, Math.max(1, UiKit.dp(act, 0.7f)));
-            divLp.topMargin = UiKit.dp(act, 14.0f);
-            upCard.addView(div, divLp);
-
-            LinearLayout tokenRow = UiKit.settingRow(act, 0, true, "GitHub token",
-                    "只存在本机，用来提交到仓库", tokenValue);
-            tokenRow.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    askToken();
-                }
-            });
-            upCard.addView(tokenRow, new LinearLayout.LayoutParams(-1, -2));
 
             // 下载源：默认三源自动回退；填了自建/局域网地址就优先问它。
             // 有这一行，自建镜像和"先在自己家电脑上试一遍"都不用改代码。
@@ -218,12 +202,6 @@ public final class RulesCenterPage {
             resCard.addView(result, new LinearLayout.LayoutParams(-1, -2));
             box.addView(resCard, new LinearLayout.LayoutParams(-1, -2));
 
-            upload.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    pickRules(false);
-                }
-            });
             page.action("刷新", UiKit.ACCENT, true, new Runnable() {
                 @Override
                 public void run() {
@@ -456,7 +434,7 @@ public final class RulesCenterPage {
          *
          * <p>默认勾选"能进包的组"：想全发的人按一下「下一步」就行，不想发的再取消。
          */
-        void pickRules(final boolean submitMode) {
+        void pickRules() {
             final List<RulesRemote.SrcGroup> groups;
             try {
                 Rules all = RulesRepo.load(act);
@@ -586,7 +564,7 @@ public final class RulesCenterPage {
             refresh.run();
 
             final AlertDialog dlg = new AlertDialog.Builder(act)
-                    .setTitle("要上传哪些应用的规则")
+                    .setTitle("要分享哪些应用的规则")
                     .setView(holder)
                     .setNegativeButton("取消", null)
                     .setPositiveButton("下一步", null)
@@ -608,7 +586,7 @@ public final class RulesCenterPage {
                                 return;
                             }
                             dlg.dismiss();
-                            askName(submitMode, pool);
+                            askName(pool);
                         }
                     });
         }
@@ -643,7 +621,7 @@ public final class RulesCenterPage {
             return null;
         }
 
-        void askName(final boolean submitMode, final List<Rules.Rule> pool) {
+        void askName(final List<Rules.Rule> pool) {
             final EditText input = new EditText(act);
             input.setHint("例如：波点广告拦截");
             input.setSingleLine(true);
@@ -661,74 +639,19 @@ public final class RulesCenterPage {
                                 Toast.makeText(act, "名称不能为空", Toast.LENGTH_SHORT).show();
                                 return;
                             }
-                            if (submitMode) {
-                                doSubmit(name, pool);
-                            } else {
-                                doUpload(name, pool);
-                            }
+                            doSubmit(name, pool);
                         }
                     })
                     .show();
         }
 
-        void doUpload(final String name, final List<Rules.Rule> pool) {
-            final String token = token();
-            if (token.length() == 0) {
-                result.setText("先填 GitHub token（上面「GitHub token」那一行），"
-                        + "需要一个能写该仓库的 personal access token。");
-                return;
-            }
-            upload.setEnabled(false);
-            result.setText("正在打包并上传…");
-            new Thread(new Runnable() {
-                @Override
-                public void run() {
-                    String text;
-                    try {
-                        RulesRemote.Built built = RulesRemote.buildPack(name, author(),
-                                RulesRemote.today(), pool);
-                        if (built.accepted.isEmpty() || built.json.length() == 0) {
-                            StringBuilder sb = new StringBuilder("没有可上传的规则。");
-                            appendSkipped(sb, built, 6);
-                            text = sb.toString();
-                        } else {
-                            RulesRemote.Entry e = new RulesRemote.Entry();
-                            e.id = RulesRemote.slug(name);
-                            e.name = name;
-                            e.desc = "";
-                            e.count = built.accepted.size();
-                            e.apps.addAll(built.apps);
-                            e.version = nextVersion(e.id);
-                            e.updatedAt = RulesRemote.today();
-                            StringBuilder sb = new StringBuilder(RulesRemote.upload(token, e, built.json));
-                            if (!built.skipped.isEmpty()) {
-                                sb.append("\n\n跳过 ").append(built.skipped.size()).append(" 条：");
-                                appendSkipped(sb, built, 4);
-                            }
-                            text = sb.toString();
-                        }
-                    } catch (Throwable th) {
-                        text = "上传失败：" + msg(th);
-                    }
-                    final String show = text;
-                    act.runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            result.setText(show);
-                            upload.setEnabled(true);
-                        }
-                    });
-                }
-            }, "rules-upload").start();
-        }
-
         /**
-         * 没有写权限的通道：打包 → 复制到剪贴板 → 打开 Issue 表单，让人自己粘贴提交。
+         * 唯一的提交通道：打包 → 复制到剪贴板 → 打开 Issue 表单，让人自己粘贴提交。
          *
          * <p>为什么要复制而不是自动填：包可能有几十 KB，URL 装不下；而 GitHub 的
          * Issue 表单又没法预填正文。剪贴板 + 一个空表单是这个约束下最短的路径。
-         * 合并端由仓库里的 Action 校验后开 PR，维护者点一下合并 —— 不直接合 main，
-         * 免得有人往所有人的规则里塞东西。
+         * 仓库里的 Action 收到 Issue 后跑校验，通过就直接 commit 到 main —— 没有人工
+         * 合并那一步，但机器判据（只收拦截规则、不收 * 页面）不能省。
          */
         void doSubmit(final String name, final List<Rules.Rule> pool) {
             result.setText("正在打包…");
@@ -749,10 +672,10 @@ public final class RulesCenterPage {
                             StringBuilder sb = new StringBuilder();
                             sb.append("包（").append(built.accepted.size())
                                     .append(" 条）已复制到剪贴板。\n\n")
-                                    .append("1. 在打开的页面里粘贴到「包内容」一栏\n")
+                                    .append("1. 在打开的页面里粘贴到「包内容」一栏（需要登录 GitHub）\n")
                                     .append("2. 填一下包名，提交 Issue\n")
-                                    .append("3. 维护者合并后，列表里就会出现\n\n")
-                                    .append("（如果你自己就是仓库协作者，直接用上面的「上传本机规则」更快）");
+                                    .append("3. 校验通过后自动入库，刷新列表就能看到\n\n")
+                                    .append("这个包作用于：").append(appsText(built.apps));
                             if (!built.skipped.isEmpty()) {
                                 sb.append("\n\n跳过 ").append(built.skipped.size()).append(" 条：");
                                 appendSkipped(sb, built, 4);
@@ -799,37 +722,29 @@ public final class RulesCenterPage {
             }
         }
 
-        /** 同名包再传一次算更新：版本号 +1 */
-        int nextVersion(String id) {
-            try {
-                PackStore.Pack p = installed().find(id);
-                return p == null ? 1 : p.packVersion + 1;
-            } catch (Throwable th) {
-                return 1;
-            }
-        }
-
         SharedPreferences sp() {
             return act.getSharedPreferences(SP, 0);
-        }
-
-        String token() {
-            return sp().getString(K_TOKEN, "");
         }
 
         String author() {
             return sp().getString(K_AUTHOR, "");
         }
 
-        String tokenSummary() {
-            String t = token();
-            if (t.length() == 0) {
-                return "未配置";
+        /** 包作用于哪些应用：能查到应用名就用名字，查不到退回包名，一行放不下就省略 */
+        String appsText(java.util.List<String> apps) {
+            if (apps == null || apps.isEmpty()) {
+                return "未标注";
             }
-            if (t.length() <= 10) {
-                return "已配置";
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < apps.size(); i++) {
+                String pkg = apps.get(i);
+                String label = appLabel(pkg);
+                if (sb.length() > 0) {
+                    sb.append("、");
+                }
+                sb.append(label == null ? pkg : label);
             }
-            return "已配置（" + t.substring(0, 4) + "…" + t.substring(t.length() - 4) + "）";
+            return sb.toString();
         }
 
         /** 只显示主机名：完整 URL 太长，行里放不下，也会被误读成"当前生效的完整地址" */
@@ -872,36 +787,6 @@ public final class RulesCenterPage {
                             sp().edit().putString(RulesRemote.K_BASE, b).apply();
                             value.setText(sourceSummary());
                             refresh();
-                        }
-                    })
-                    .show();
-        }
-
-        void askToken() {
-            final EditText input = new EditText(act);
-            input.setSingleLine(true);
-            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-            input.setHint("ghp_… 或 github_pat_…");
-            input.setText(token());
-            new AlertDialog.Builder(act)
-                    .setTitle("GitHub token")
-                    .setMessage("需要该仓库的 contents:write 权限。只保存在本机，不会发到别处。")
-                    .setView(input)
-                    .setNegativeButton("取消", null)
-                    .setNeutralButton("清空", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface d, int which) {
-                            sp().edit().remove(K_TOKEN).apply();
-                            tokenValue.setText(tokenSummary());
-                        }
-                    })
-                    .setPositiveButton("保存", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface d, int which) {
-                            String t = input.getText() == null
-                                    ? "" : input.getText().toString().trim();
-                            sp().edit().putString(K_TOKEN, t).apply();
-                            tokenValue.setText(tokenSummary());
                         }
                     })
                     .show();
