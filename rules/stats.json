@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "updatedAt": "2026-12-09T16:18:07Z",
+  "packs": {
+    "91": {
+      "likes": 0,
+      "installs": 0,
+      "issue": 2
+    },
+    "bodian-ads": {
+      "likes": 0,
+      "installs": 0,
+      "issue": 3
+    }
+  }
+}
