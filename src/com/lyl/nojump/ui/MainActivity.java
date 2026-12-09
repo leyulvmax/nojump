@@ -759,10 +759,10 @@ public class MainActivity extends Activity {
         linearLayout.addView(linearLayoutCard2);
     }
 
-    /** 功能页：拦截与例外开关 + 名单 + 规则 + 记录 */
+    /** 功能页：拦截与例外开关 + 名单 + 规则（含在线规则包）+ 记录 */
     private void funcPage() {
         LinearLayout linearLayout = this.pages[TAB_FUNC];
-        header(TAB_FUNC, linearLayout, "功能", "拦截与例外开关、名单、规则，以及每一次跳转记录。", null);
+        header(TAB_FUNC, linearLayout, "功能", "拦截与例外开关、名单、规则和规则包，以及每一次跳转记录。", null);
 
         linearLayout.addView(UiKit.section(this, "拦截"));
         LinearLayout linearLayoutCard = cardBox();
@@ -835,29 +835,6 @@ public class MainActivity extends Activity {
         });
         linearLayout.addView(linearLayoutCardEx);
 
-        linearLayout.addView(UiKit.section(this, "临时工具"));
-        LinearLayout linearLayoutCardAsk = cardBox();
-        // 全部询问：跟增强模式不是一回事。
-        // 增强模式只在「应用自己另起一个窗口」时补问，跨应用默认策略一点不动；
-        // 这个模式反过来，把「本来要静默放行」的统统改成询问 —— 同应用翻页、系统应用、
-        // 两个白名单都算。定位是临时工具：顺着弹框点进去就能存规则，攒完关掉。
-        this.askAllSwitch = addSwitch(linearLayoutCardAsk, Glyph.SEARCH, "全部询问：什么跳转都问一句",
-                "本来要静默放行的也停下来问——应用内部翻页、系统应用、白名单都算。"
-                        + "用来快速给某个页面建规则：顺着弹框点进去，弹层里就能存成规则。"
-                        + "开着的时候应用里几乎每点一下都会弹，攒完规则记得关掉；"
-                        + "你存过的规则和黑名单照常优先，桌面启动、分享面板、支付往返不问",
-                this.rules.askAll, new Toggle.Listener() {
-                    @Override
-                    public void onChange(boolean z) {
-                        MainActivity.this.rules.askAll = z;
-                        RulesRepo.setAskAll(MainActivity.this, z);
-                        if (z) {
-                            toast("已开启全部询问，用来快速写规则；建完记得关掉");
-                        }
-                    }
-                });
-        linearLayout.addView(linearLayoutCardAsk);
-
         linearLayout.addView(UiKit.section(this, "名单"));
         LinearLayout linearLayoutCard2 = cardBox();
         navCard(linearLayoutCard2, Glyph.CHECK, UiKit.OK, "白名单", "这些应用发起跳转时不弹确认，直接放行", new View.OnClickListener() {
@@ -885,6 +862,16 @@ public class MainActivity extends Activity {
                 showRules();
             }
         });
+        linearLayoutCard3.addView(UiKit.divider(this, 68.0f));
+        // 图标不能用 LIST：navCard 按图标把副标题记进 ruleSub，refresh() 要往里写
+        // 「已设置 N 条」，第二个 LIST 行会把它顶掉。PAGE 用在别的行也不会撞。
+        navCard(linearLayoutCard3, Glyph.PAGE, UiKit.ACCENT, "规则中心", "拉取别人的规则包，或把自己的规则分享出去", new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                RulesCenterPage.open(MainActivity.this, MainActivity.this.root,
+                        MainActivity.this.insetTop, MainActivity.this.insetBottom);
+            }
+        });
         linearLayout.addView(linearLayoutCard3);
 
         LinearLayout linearLayoutSectionRow2 = UiKit.row(this);
@@ -909,10 +896,10 @@ public class MainActivity extends Activity {
         linearLayout.addView(linearLayoutColumn2);
     }
 
-    /** 设置页：记录哪些内容、排查入口与规则备份 */
+    /** 设置页：记录哪些内容、排查入口、临时工具与规则备份 */
     private void settingsPage() {
         LinearLayout linearLayout = this.pages[TAB_SET];
-        header(TAB_SET, linearLayout, "设置", "记录写什么内容、规则怎么备份。", null);
+        header(TAB_SET, linearLayout, "设置", "记录写什么内容、调试开关和规则备份。", null);
 
         linearLayout.addView(UiKit.section(this, "记录"));
         LinearLayout linearLayoutCard = cardBox();
@@ -950,17 +937,32 @@ public class MainActivity extends Activity {
                         MainActivity.this.insetTop, MainActivity.this.insetBottom);
             }
         });
-        // 68dp 是让分隔线从文字起始处开始：跳过 18 的左边距 + 图标徽章与 14 的间距。
-        // 写成 0 会横穿整卡，看起来像切了一刀；写成 18 会从图标中间起头。
-        linearLayoutCardDiag.addView(UiKit.divider(this, 68.0f));
-        navCard(linearLayoutCardDiag, Glyph.PAGE, UiKit.ACCENT, "规则中心", "拉取规则包，或分享自己的规则", new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                RulesCenterPage.open(MainActivity.this, MainActivity.this.root,
-                        MainActivity.this.insetTop, MainActivity.this.insetBottom);
-            }
-        });
         linearLayout.addView(linearLayoutCardDiag);
+
+        // 「临时工具」从功能页挪过来：它是调试用的开关（开着时几乎每点一下都弹），
+        // 天天用的功能页不该在第一屏放这个，跟「排查」放一起更合适。
+        linearLayout.addView(UiKit.section(this, "临时工具"));
+        LinearLayout linearLayoutCardAsk = cardBox();
+        // 全部询问：跟增强模式不是一回事。
+        // 增强模式只在「应用自己另起一个窗口」时补问，跨应用默认策略一点不动；
+        // 这个模式反过来，把「本来要静默放行」的统统改成询问 —— 同应用翻页、系统应用、
+        // 两个白名单都算。定位是临时工具：顺着弹框点进去就能存规则，攒完关掉。
+        this.askAllSwitch = addSwitch(linearLayoutCardAsk, Glyph.SEARCH, "全部询问：什么跳转都问一句",
+                "本来要静默放行的也停下来问——应用内部翻页、系统应用、白名单都算。"
+                        + "用来快速给某个页面建规则：顺着弹框点进去，弹层里就能存成规则。"
+                        + "开着的时候应用里几乎每点一下都会弹，攒完规则记得关掉；"
+                        + "你存过的规则和黑名单照常优先，桌面启动、分享面板、支付往返不问",
+                this.rules.askAll, new Toggle.Listener() {
+                    @Override
+                    public void onChange(boolean z) {
+                        MainActivity.this.rules.askAll = z;
+                        RulesRepo.setAskAll(MainActivity.this, z);
+                        if (z) {
+                            toast("已开启全部询问，用来快速写规则；建完记得关掉");
+                        }
+                    }
+                });
+        linearLayout.addView(linearLayoutCardAsk);
 
         linearLayout.addView(UiKit.section(this, "规则备份"));
         LinearLayout linearLayoutCard3 = cardBox();
