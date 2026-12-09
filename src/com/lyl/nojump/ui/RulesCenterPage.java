@@ -77,7 +77,10 @@ public final class RulesCenterPage {
 
         private final Activity act;
         private final SubPage page;
-        private final TextView status;
+        /** 仓库信息右侧：包数量（搜索时是「匹配 N / M」） */
+        private final TextView count;
+        /** 仓库信息第二行：来源 / 取清单失败的原因 */
+        private final TextView source;
         private final TextView result;
         private final LinearLayout listCard;
 
@@ -89,51 +92,76 @@ public final class RulesCenterPage {
         Page(Activity act, SubPage page) {
             this.act = act;
             this.page = page;
-            this.status = UiKit.text(act, "", 12.5f, UiKit.INK3, false);
+            // 数量做成小 chip：纯文字贴右边缘会显得像漏排的一个词
+            this.count = UiKit.text(act, "", 11.5f, UiKit.INK3, true);
+            this.count.setBackground(UiKit.tonal(act, 20.0f,
+                    UiKit.mix(UiKit.CARD, UiKit.INK, 0.06f)));
+            this.count.setPadding(UiKit.dp(act, 9.0f), UiKit.dp(act, 4.0f),
+                    UiKit.dp(act, 9.0f), UiKit.dp(act, 4.0f));
+            this.source = UiKit.text(act, "", 11.5f, UiKit.INK3, false);
             this.result = UiKit.text(act, "还没有操作。", 13.0f, UiKit.INK2, false);
             this.listCard = UiKit.column(act);
         }
 
         void build() {
-            int side = UiKit.dp(act, 18.0f);
+            int side = UiKit.dp(act, 16.0f);
             ScrollView scroll = new ScrollView(act);
             scroll.setFillViewport(true);
             LinearLayout box = UiKit.column(act);
-            box.setPadding(side, UiKit.dp(act, 10.0f), side, UiKit.dp(act, 20.0f));
+            box.setPadding(side, UiKit.dp(act, 8.0f), side, UiKit.dp(act, 18.0f));
             scroll.addView(box, new FrameLayout.LayoutParams(-1, -2));
             page.body().addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1.0f));
 
             result.setTextIsSelectable(true);
-            listCard.setBackground(UiKit.card(act, 18.0f));
 
-            box.addView(status, new LinearLayout.LayoutParams(-1, -2));
+            // ---- 仓库信息：标题 + 数量一行，来源第二行 ----
+            // 不做成卡片：这里只是标签和数字，包一层卡片会白占 40dp，还会把真正的
+            // 主体（列表）往下挤。
+            LinearLayout head = UiKit.row(act);
+            head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            head.setPadding(UiKit.dp(act, 6.0f), 0, UiKit.dp(act, 6.0f), 0);
+            head.addView(label("仓库里的包"), new LinearLayout.LayoutParams(0, -2, 1.0f));
+            head.addView(count, new LinearLayout.LayoutParams(-2, -2));
+            box.addView(head, top(8.0f));
 
-            box.addView(UiKit.section(act, "仓库里的包"), new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout.LayoutParams sourceLp = new LinearLayout.LayoutParams(-1, -2);
+            sourceLp.topMargin = UiKit.dp(act, 2.0f);
+            sourceLp.leftMargin = UiKit.dp(act, 6.0f);
+            sourceLp.rightMargin = UiKit.dp(act, 6.0f);
+            box.addView(source, sourceLp);
 
-            // 搜索框：清单只有几十条，纯本地过滤。放在列表上方而不是标题栏，
-            // 是因为它只作用于列表，不该让人以为能搜「本机规则」。
+            // ---- 主体：搜索行 + 分隔线 + 包列表，一张卡 ----
+            // 搜索和列表放同一张卡，是因为它只过滤这一个列表。分成两张卡会多出一道
+            // 卡片缝，也会让人以为搜索还能搜「本机规则」。
+            LinearLayout listOuter = UiKit.column(act);
+            listOuter.setBackground(UiKit.card(act, 20.0f));
+            LinearLayout.LayoutParams outerLp = new LinearLayout.LayoutParams(-1, -2);
+            outerLp.topMargin = UiKit.dp(act, 10.0f);
+            box.addView(listOuter, outerLp);
+
             LinearLayout searchBox = UiKit.row(act);
-            searchBox.setBackground(UiKit.tonal(act, 18.0f,
-                    UiKit.mix(UiKit.CARD, UiKit.INK, 0.055f)));
-            searchBox.setPadding(UiKit.dp(act, 14.0f), 0, UiKit.dp(act, 12.0f), 0);
+            searchBox.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            searchBox.setMinimumHeight(UiKit.dp(act, 48.0f));
+            searchBox.setPadding(UiKit.dp(act, 15.0f), 0, UiKit.dp(act, 15.0f), 0);
             Glyph searchIcon = new Glyph(act, Glyph.SEARCH, UiKit.INK3);
             LinearLayout.LayoutParams searchIconLp = new LinearLayout.LayoutParams(
                     UiKit.dp(act, 17.0f), UiKit.dp(act, 17.0f));
-            searchIconLp.rightMargin = UiKit.dp(act, 9.0f);
+            searchIconLp.rightMargin = UiKit.dp(act, 10.0f);
             searchBox.addView(searchIcon, searchIconLp);
             final EditText search = new EditText(act);
             search.setHint("搜索包名、应用或说明");
             search.setHintTextColor(UiKit.INK3);
             search.setTextColor(UiKit.INK);
-            search.setTextSize(14.5f);
+            search.setTextSize(14.0f);
             search.setSingleLine(true);
             search.setBackground(null);
-            search.setPadding(0, UiKit.dp(act, 11.0f), 0, UiKit.dp(act, 11.0f));
+            search.setPadding(0, UiKit.dp(act, 12.0f), 0, UiKit.dp(act, 12.0f));
             searchBox.addView(search, new LinearLayout.LayoutParams(0, -2, 1.0f));
-            LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(-1, -2);
-            searchLp.topMargin = UiKit.dp(act, 10.0f);
-            searchLp.bottomMargin = UiKit.dp(act, 8.0f);
-            box.addView(searchBox, searchLp);
+            listOuter.addView(searchBox, new LinearLayout.LayoutParams(-1, -2));
+            // 这条线要全宽：内缩会留一个缺口，视觉上变成「搜索框一张卡 + 列表一张卡」
+            listOuter.addView(UiKit.divider(act, 0.0f),
+                    new LinearLayout.LayoutParams(-1, Math.max(1, UiKit.dp(act, 0.7f))));
+            listOuter.addView(listCard, new LinearLayout.LayoutParams(-1, -2));
             search.addTextChangedListener(new android.text.TextWatcher() {
                 @Override
                 public void afterTextChanged(android.text.Editable s) {
@@ -149,24 +177,22 @@ public final class RulesCenterPage {
                 }
             });
 
-            box.addView(listCard, new LinearLayout.LayoutParams(-1, -2));
-
-            box.addView(UiKit.section(act, "分享本机规则"), new LinearLayout.LayoutParams(-1, -2));
+            // ---- 分享本机规则（第二重点）----
+            box.addView(sectionLabel("分享本机规则"));
             LinearLayout upCard = UiKit.column(act);
-            upCard.setBackground(UiKit.card(act, 18.0f));
+            upCard.setBackground(UiKit.card(act, 20.0f));
             upCard.setPadding(UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f),
                     UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f));
             upCard.addView(UiKit.text(act,
-                    "先挑要发出去的应用，再打包提交到仓库 rules/ 下 —— 本机规则不一定都想给别人。\n"
-                            + "整应用规则（页面填 *）、放行规则、按域名过滤的规则放不进包，会在结果里列出来。",
+                    "把本机规则打成包，提交到仓库 rules/ 下。放行规则和整应用规则不进包。",
                     12.5f, UiKit.INK3, false), new LinearLayout.LayoutParams(-1, -2));
 
             // 唯一的上传通道：包进剪贴板，打开 Issue 表单，粘贴提交。
             // 不直接写仓库（那需要 token + 写权限），也不在这里提 token 的事 ——
             // 要填 token 就等于要求所有人都是协作者，那就不是「分享」了。
-            final TextView submit = UiKit.button(act, "打包并提交", false);
+            final TextView submit = UiKit.button(act, "打包并提交", true);
             LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
-            subLp.topMargin = UiKit.dp(act, 14.0f);
+            subLp.topMargin = UiKit.dp(act, 12.0f);
             upCard.addView(submit, subLp);
             submit.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -174,31 +200,43 @@ public final class RulesCenterPage {
                     pickRules();
                 }
             });
+            box.addView(upCard, new LinearLayout.LayoutParams(-1, -2));
 
-            // 下载源：默认三源自动回退；填了自建/局域网地址就优先问它。
-            // 有这一行，自建镜像和"先在自己家电脑上试一遍"都不用改代码。
+            // ---- 下载源（辅助区域，单独一张卡）----
             final TextView sourceValue = UiKit.text(act, sourceSummary(), 12.5f, UiKit.INK3, false);
             // 自定义源可能很长：一行、末尾省略，否则它会把整行撑高（真机上见过一次
             // 输入法把一长串塞进来，卡片被拉成一屏多高）。
             sourceValue.setSingleLine(true);
             sourceValue.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            sourceValue.setMaxWidth(UiKit.dp(act, 150.0f));
-            LinearLayout sourceRow = UiKit.settingRow(act, 0, true, "下载源",
-                    "默认 GitHub → jsDelivr → Gitee 自动回退", sourceValue);
-            sourceRow.setOnClickListener(new View.OnClickListener() {
+            sourceValue.setMaxWidth(UiKit.dp(act, 120.0f));
+            LinearLayout srcRight = UiKit.row(act);
+            srcRight.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            srcRight.addView(sourceValue, new LinearLayout.LayoutParams(-2, -2));
+            LinearLayout.LayoutParams chevronLp = new LinearLayout.LayoutParams(
+                    UiKit.dp(act, 15.0f), UiKit.dp(act, 15.0f));
+            chevronLp.leftMargin = UiKit.dp(act, 6.0f);
+            srcRight.addView(new Glyph(act, Glyph.CHEVRON, UiKit.alpha(UiKit.INK3, 0.9f)), chevronLp);
+
+            box.addView(sectionLabel("下载源"));
+            LinearLayout srcCard = UiKit.column(act);
+            srcCard.setBackground(UiKit.card(act, 20.0f));
+            LinearLayout srcRow = UiKit.settingRow(act, 0, true, "当前下载源",
+                    "默认 GitHub → jsDelivr → Gitee 自动回退", srcRight);
+            srcRow.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     askSource(sourceValue);
                 }
             });
-            upCard.addView(sourceRow, new LinearLayout.LayoutParams(-1, -2));
-            box.addView(upCard, new LinearLayout.LayoutParams(-1, -2));
+            srcCard.addView(srcRow, new LinearLayout.LayoutParams(-1, -2));
+            box.addView(srcCard, new LinearLayout.LayoutParams(-1, -2));
 
-            box.addView(UiKit.section(act, "结果"), new LinearLayout.LayoutParams(-1, -2));
+            // ---- 操作结果（辅助区域）----
+            box.addView(sectionLabel("操作结果"));
             LinearLayout resCard = UiKit.column(act);
-            resCard.setBackground(UiKit.card(act, 18.0f));
-            resCard.setPadding(UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f),
-                    UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f));
+            resCard.setBackground(UiKit.card(act, 20.0f));
+            resCard.setPadding(UiKit.dp(act, 16.0f), UiKit.dp(act, 13.0f),
+                    UiKit.dp(act, 16.0f), UiKit.dp(act, 13.0f));
             resCard.addView(result, new LinearLayout.LayoutParams(-1, -2));
             box.addView(resCard, new LinearLayout.LayoutParams(-1, -2));
 
@@ -212,6 +250,30 @@ public final class RulesCenterPage {
             refresh();
         }
 
+        /** 分组标题：小字加粗，不带外边距（要跟右侧数字同一行时用） */
+        TextView label(CharSequence s) {
+            TextView t = UiKit.text(act, s, 12.5f, UiKit.INK2, true);
+            t.setLetterSpacing(0.01f);
+            return t;
+        }
+
+        /**
+         * 分组标题 + 自己的上下间距。
+         *
+         * <p>不能像以前那样 {@code box.addView(section, new LP(-1,-2))} —— 传进去的
+         * LayoutParams 会盖掉 View 原有的 margin，UiKit.section 的 24dp 上间距就白设了。
+         * 这里把 margin 设在返回的 View 上，调用方直接 addView(view) 不加参数。
+         */
+        TextView sectionLabel(CharSequence s) {
+            TextView t = label(s);
+            t.setPadding(UiKit.dp(act, 6.0f), 0, 0, 0);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = UiKit.dp(act, 20.0f);
+            lp.bottomMargin = UiKit.dp(act, 8.0f);
+            t.setLayoutParams(lp);
+            return t;
+        }
+
         // ---------------- 清单 ----------------
 
         void refresh() {
@@ -219,7 +281,7 @@ public final class RulesCenterPage {
                 return;
             }
             loading = true;
-            status.setText("正在取清单…");
+            setState("…", "正在取清单");
             new Thread(new Runnable() {
                 @Override
                 public void run() {
@@ -237,7 +299,7 @@ public final class RulesCenterPage {
                         public void run() {
                             loading = false;
                             if (got == null) {
-                                status.setText("清单取不到：" + failure);
+                                setState("—", "取不到：" + failure);
                                 if (listCard.getChildCount() == 0) {
                                     showHint("仓库连不上时，本机规则照样能用；这里只是拿不到别人的包。");
                                 }
@@ -279,11 +341,13 @@ public final class RulesCenterPage {
                 final TextView btn = installed
                         ? UiKit.pill(act, "卸载", UiKit.DANGER_SOFT, UiKit.DANGER)
                         : UiKit.pill(act, "拉取", UiKit.ACCENT_SOFT, UiKit.ACCENT_INK);
-                // 第二行说清「这个包管哪个 App」：只有条数的话，几十个包全靠猜。
-                String sub = e.subtitle() + "\n" + appsLine(e);
-                LinearLayout row = UiKit.settingRow(act, 0, false,
-                        e.name.length() == 0 ? e.id : e.name, sub, btn);
-                listCard.addView(row, new LinearLayout.LayoutParams(-1, -2));
+                // 行内主操作要给足点击面积：默认 pill 只有 30dp 高、10dp 内边距，
+                // 列表里连点两下容易打到旁边的文字上。
+                btn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                btn.setPadding(UiKit.dp(act, 14.0f), UiKit.dp(act, 7.0f),
+                        UiKit.dp(act, 14.0f), UiKit.dp(act, 7.0f));
+                btn.setMinHeight(UiKit.dp(act, 34.0f));
+                listCard.addView(packRow(e, btn), new LinearLayout.LayoutParams(-1, -2));
                 btn.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -301,15 +365,14 @@ public final class RulesCenterPage {
 
             boolean searching = q.trim().length() > 0;
             if (total == 0) {
-                status.setText("共 0 个包 · 来源 " + last.source);
-                showHint("仓库里还没有包。把本机规则上传一个，这里就会出现。");
+                setState("0 个包", "来源 " + last.source);
+                showHint("仓库里还没有包。把本机规则打包提交一个，这里就会出现。");
                 return;
             }
-            status.setText(searching
-                    ? "找到 " + hit + " / " + total + " 个包 · 来源 " + last.source
-                    : "共 " + total + " 个包 · 来源 " + last.source);
+            setState(searching ? "匹配 " + hit + " / " + total : total + " 个包",
+                    "来源 " + last.source);
             if (hit == 0) {
-                showHint("没有匹配的包。可以搜应用名（抖音）、包名（com.ss.*）或包名说明。");
+                showHint("没有匹配的包。可以搜应用名（抖音）、包名（com.ss.*）或说明。");
             }
         }
 
@@ -331,10 +394,75 @@ public final class RulesCenterPage {
             return false;
         }
 
+        /** 仓库信息两段：右侧数量 + 第二行来源。取清单失败时第二行换成原因。 */
+        void setState(CharSequence countText, CharSequence sourceText) {
+            count.setText(countText);
+            source.setText(sourceText);
+        }
+
+        /**
+         * 一个包一行：名称 / 条数·版本·日期·作用于哪个应用 / 可选的说明 / 右侧按钮。
+         *
+         * <p>说明只给一行并截断：清单里的 desc 偶尔几十个字，全展开会把每行拉到三四行高，
+         * 十几个包就看不见几个了。搜索仍按完整 desc 匹配，信息没丢。
+         */
+        LinearLayout packRow(RulesRemote.Entry e, TextView btn) {
+            LinearLayout row = UiKit.row(act);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(UiKit.dp(act, 62.0f));
+            row.setPadding(UiKit.dp(act, 15.0f), UiKit.dp(act, 11.0f),
+                    UiKit.dp(act, 13.0f), UiKit.dp(act, 11.0f));
+
+            LinearLayout col = UiKit.column(act);
+            TextView name = UiKit.text(act,
+                    e.name.length() == 0 ? e.id : e.name, 14.5f, UiKit.INK, true);
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            col.addView(name, new LinearLayout.LayoutParams(-1, -2));
+
+            // 条数、日期、作用于哪个应用挤在一行：这三样是「要不要拉」的判断依据。
+            TextView meta = UiKit.text(act, metaLine(e) + " · " + appsLine(e),
+                    11.5f, UiKit.INK3, false);
+            meta.setSingleLine(true);
+            meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(-1, -2);
+            metaLp.topMargin = UiKit.dp(act, 3.0f);
+            col.addView(meta, metaLp);
+
+            if (e.desc != null && e.desc.length() > 0) {
+                TextView desc = UiKit.text(act, e.desc, 11.5f,
+                        UiKit.alpha(UiKit.INK3, 0.9f), false);
+                desc.setSingleLine(true);
+                desc.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(-1, -2);
+                descLp.topMargin = UiKit.dp(act, 2.0f);
+                col.addView(desc, descLp);
+            }
+
+            row.addView(col, new LinearLayout.LayoutParams(0, -2, 1.0f));
+            LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(-2, -2);
+            btnLp.leftMargin = UiKit.dp(act, 10.0f);
+            row.addView(btn, btnLp);
+            return row;
+        }
+
+        /** 「12 条 · 第 2 版 · 12/08」——不含 desc，desc 单独一行 */
+        String metaLine(RulesRemote.Entry e) {
+            StringBuilder sb = new StringBuilder();
+            sb.append(e.count).append(" 条");
+            if (e.version > 1) {
+                sb.append(" · 第 ").append(e.version).append(" 版");
+            }
+            if (e.updatedAt != null && e.updatedAt.length() >= 10) {
+                sb.append(" · ").append(e.updatedAt.substring(5, 10).replace('-', '/'));
+            }
+            return sb.toString();
+        }
+
         /** 「作用于 抖音、酷狗 等 6 个应用」；旧清单没 apps 就明说未标注。 */
         String appsLine(RulesRemote.Entry e) {
             if (e.apps.isEmpty()) {
-                return "未标注作用于哪个应用";
+                return "应用未标注";
             }
             StringBuilder sb = new StringBuilder("作用于 ");
             int max = 3;
@@ -361,8 +489,8 @@ public final class RulesCenterPage {
 
         void showHint(String text) {
             TextView tv = UiKit.text(act, text, 13.0f, UiKit.INK3, false);
-            tv.setPadding(UiKit.dp(act, 16.0f), UiKit.dp(act, 16.0f),
-                    UiKit.dp(act, 16.0f), UiKit.dp(act, 16.0f));
+            tv.setPadding(UiKit.dp(act, 15.0f), UiKit.dp(act, 16.0f),
+                    UiKit.dp(act, 15.0f), UiKit.dp(act, 16.0f));
             listCard.addView(tv, new LinearLayout.LayoutParams(-1, -2));
         }
 
