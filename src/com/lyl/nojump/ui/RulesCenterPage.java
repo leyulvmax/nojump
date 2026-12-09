@@ -614,9 +614,9 @@ public final class RulesCenterPage {
         String voteText(RulesRemote.Entry e, boolean install, boolean on) {
             int n = install ? e.installs : e.likes;
             if (install) {
-                return on ? "已装 " + n : (n > 0 ? "装了 " + n : "我装了");
+                return on ? "已装 " + n : n + " 人装了";
             }
-            return on ? "已赞 " + n : (n > 0 ? n + " 赞" : "赞");
+            return on ? "已赞 " + n : n + " 赞";
         }
 
         /**

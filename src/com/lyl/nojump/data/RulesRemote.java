@@ -54,12 +54,26 @@ public final class RulesRemote {
     public static final String DIR = "rules";
     public static final String INDEX = DIR + "/index.json";
 
-    /** 清单/包的下载前缀，按顺序并行尝试 */
+    /**
+     * 清单/包的下载前缀。顺序有两层含义：
+     *
+     * <ol>
+     *   <li>串行下载（包本体）按这个顺序试，前面的失败才走后面；</li>
+     *   <li>jsDelivr 放在最后，因为它是唯一一个会把 {@code @main} 缓存住的源 ——
+     *       实测里面还是 {@code aeed525} 那一版 {@code index.json}（只有 1 个包），
+     *       而 {@code ?t=} 查询串对它不作为缓存键，加了也照旧返回旧文件。
+     *       所以它只能当兜底：在前两个都连不上时，给旧数据也比给空列表好。</li>
+     * </ol>
+     */
     static final String[] BASES = {
             "https://raw.githubusercontent.com/" + REPO + "/" + BRANCH + "/",
-            "https://cdn.jsdelivr.net/gh/" + REPO + "@" + BRANCH + "/",
             "https://gitee.com/" + GITEE + "/raw/master/",
+            "https://cdn.jsdelivr.net/gh/" + REPO + "@" + BRANCH + "/",
     };
+
+    /** 会缓存分支内容的源，并行取清单时让它晚一点出发，免得旧清单抢先 */
+    private static final String STALE_PRONE = "cdn.jsdelivr.net";
+    private static final long STALE_DELAY_MS = 3000L;
 
     private static final String API = "https://api.github.com/repos/" + REPO + "/contents/";
 
@@ -247,6 +261,10 @@ public final class RulesRemote {
                 @Override
                 public void run() {
                     try {
+                        // 缓存分支的源晚出发：它一旦先回来，就是一份可能过期几天的清单
+                        if (base.contains(STALE_PRONE)) {
+                            Thread.sleep(STALE_DELAY_MS);
+                        }
                         Index idx = parseIndex(get(base + INDEX + bust, MAX_INDEX_BYTES));
                         idx.source = hostOf(base);
                         idx.base = base;
