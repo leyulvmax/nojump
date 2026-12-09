@@ -90,6 +90,7 @@ com.lyl.nojump.core.HealthTest
 com.lyl.nojump.core.HookCompatTest
 HookFrameTest
 FlowTest
+GitHubAuthTest
 ImportTest
 MirrorMergeTest
 RulesRemoteTest
@@ -142,6 +143,19 @@ for t in $ALL_TESTS; do
     printf '%-11s %-40s %s\n' "$mark" "$t" "$last"
     summary="$summary$mark $t: $last"$'\n'
 done
+
+# 仓库侧脚本不归 javac 管，但它是「谁能把规则写进 main」的最后一道闸：
+# 认标记不认标签、同名包不许陌生人覆盖这些判断，改错了没人肉眼看得出来。
+if [ -z "$TESTS" ] || [ "$TESTS" = "check_pack_test" ]; then
+    plog="$LOG/check_pack_test.log"
+    if python "$HERE/check_pack_test.py" > "$plog" 2>&1; then
+        pass=$((pass + 1)); mark=PASS
+    else
+        fail=$((fail + 1)); mark=FAIL
+    fi
+    lastp=$(tail -1 "$plog" | tr -d '\r' | cut -c1-60)
+    printf '%-11s %-40s %s\n' "$mark" check_pack_test "$lastp"
+fi
 
 echo
 echo "== 汇总：PASS $pass / FAIL $fail / ENV-LIMITED $limited =="

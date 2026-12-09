@@ -24,7 +24,7 @@ HERE="$(wpath "$(cd "$(dirname "$0")" && pwd)")"
 export MSYS_NO_PATHCONV=1
 # 发版只改这两个
 VER_OLD="1.0.2"
-VER_NEW="2.1.9"
+VER_NEW="2.2.3"
 SDK="$(wpath "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}")"
 BT="${BUILD_TOOLS:-$SDK/build-tools/36.0.0}"
 AJAR="$SDK/platforms/android-36/android.jar"

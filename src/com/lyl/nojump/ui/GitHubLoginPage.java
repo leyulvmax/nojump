@@ -1,0 +1,462 @@
+package com.lyl.nojump.ui;
+
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.lyl.nojump.data.GitHubAuth;
+
+/**
+ * GitHub 登录页（设备码授权）。
+ *
+ * <p>流程：点「打开 GitHub 授权页」→ 在<b>系统浏览器</b>里输入这 8 位码 → 回来时这里已经轮询到
+ * token，页面自己关掉。"以后每次提交都不用再出去" 才是重点，登录这一次免不了要走浏览器：
+ * 塞进内置 WebView 反而要重输密码 + 过两步验证，GitHub 对内嵌浏览器的登录还有风控。
+ *
+ * <p>轮询在后台线程里跑。页面被关掉（或 Activity 被系统收走）时 {@link #closed} 置位，
+ * 线程下一轮自己退出 —— 不 cancel 定时器就得防着「页面已经摘掉了还在往里写文字」。
+ */
+public final class GitHubLoginPage {
+
+    private GitHubLoginPage() {
+    }
+
+    public static void open(Activity act, FrameLayout root, int iTop, int iBottom, Runnable onChanged) {
+        if (act == null || root == null) {
+            return;
+        }
+        new Page(act, root, iTop, iBottom, onChanged).build();
+    }
+
+    private static final class Page {
+
+        private final Activity act;
+        private final FrameLayout root;
+        private final int iTop;
+        private final int iBottom;
+        private final SubPage page;
+        private final Runnable onChanged;
+
+        private final TextView code;
+        private final TextView hint;
+        private final TextView status;
+        private final TextView open;
+        private final TextView retry;
+        private final LinearLayout codeBlock;
+
+        /** 页面已关：后台轮询循环靠它退出 */
+        private volatile boolean closed;
+
+        Page(Activity act, FrameLayout root, int iTop, int iBottom, Runnable onChanged) {
+            this.act = act;
+            this.root = root;
+            this.iTop = iTop;
+            this.iBottom = iBottom;
+            this.page = SubPage.open(act, root, iTop, iBottom, "GitHub 登录", null);
+            this.onChanged = onChanged;
+            this.code = UiKit.text(act, "", 26.0f, UiKit.INK, true);
+            this.hint = UiKit.text(act, "在授权页输入这串码", 11.5f, UiKit.INK3, false);
+            this.status = UiKit.text(act, "", 12.5f, UiKit.INK3, false);
+            this.open = UiKit.button(act, "打开 GitHub 授权页", true);
+            this.retry = UiKit.button(act, "重新获取验证码", false);
+            this.codeBlock = UiKit.column(act);
+        }
+
+        void build() {
+            int side = UiKit.dp(act, 16.0f);
+            ScrollView scroll = new ScrollView(act);
+            scroll.setFillViewport(true);
+            LinearLayout box = UiKit.column(act);
+            box.setPadding(side, UiKit.dp(act, 6.0f), side, UiKit.dp(act, 18.0f));
+            scroll.addView(box, new FrameLayout.LayoutParams(-1, -2));
+            page.body().addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1.0f));
+
+            page.onClose(new Runnable() {
+                @Override
+                public void run() {
+                    closed = true;
+                }
+            });
+
+            // 不要用 UiKit.texts：它总会先塞一个 15sp 的标题，传空串就白留一行空行
+            box.addView(UiKit.text(act,
+                    "登录后「打包并提交」会直接以你的名义建一条 Issue，不再跳浏览器、也不用粘贴。",
+                    12.5f, UiKit.INK3, false), lp(4.0f));
+
+            if (GitHubAuth.loggedIn(act)) {
+                buildLoggedIn(box);
+            } else if (GitHubAuth.clientId(act).length() == 0) {
+                buildConfig(box);
+            } else {
+                buildFlow(box);
+            }
+
+            box.addView(UiKit.section(act, "关于权限"), lp(18.0f));
+            box.addView(noteCard(), new LinearLayout.LayoutParams(-1, -2));
+        }
+
+        // ---------------- 三种状态 ----------------
+
+        void buildLoggedIn(LinearLayout box) {
+            box.addView(UiKit.section(act, "当前账号"), lp(18.0f));
+            LinearLayout card = card();
+            String login = GitHubAuth.login(act);
+            card.addView(UiKit.text(act, login.length() == 0 ? "已登录" : "已登录 @" + login,
+                    17.0f, UiKit.INK, true), new LinearLayout.LayoutParams(-1, -2));
+            card.addView(small("token 只存在这台手机上，退出登录会把它删掉。"), lp(4.0f));
+
+            final TextView out = UiKit.dangerButton(act, "退出登录");
+            out.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    GitHubAuth.clear(act);
+                    toast("已退出登录");
+                    if (onChanged != null) {
+                        onChanged.run();
+                    }
+                    page.close();
+                }
+            });
+            card.addView(out, lp(14.0f));
+            box.addView(card, new LinearLayout.LayoutParams(-1, -2));
+        }
+
+        void buildConfig(LinearLayout box) {
+            box.addView(UiKit.section(act, "还没有配置 OAuth App"), lp(18.0f));
+            LinearLayout card = card();
+            card.addView(small("设备码那一步要一个 client id（不是密钥，可以公开）。"
+                    + "在 GitHub 上建一个 OAuth App，勾上 Device Flow，把 Client ID 粘到下面。"), new LinearLayout.LayoutParams(-1, -2));
+
+            final EditText input = new EditText(act);
+            input.setHint("Iv23… 或 Ov23…");
+            input.setTextSize(13.5f);
+            input.setSingleLine(true);
+            input.setTextColor(UiKit.INK);
+            input.setHintTextColor(UiKit.INK3);
+            LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(-1, -2);
+            inputLp.topMargin = UiKit.dp(act, 12.0f);
+            card.addView(input, inputLp);
+
+            TextView save = UiKit.button(act, "保存并开始登录", true);
+            save.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    String id = input.getText() == null ? "" : input.getText().toString().trim();
+                    if (id.length() < 6) {
+                        toast("client id 看起来不对");
+                        return;
+                    }
+                    GitHubAuth.setClientId(act, id);
+                    // 这份界面是按「没 client id」搭的，改完重开一页，直接进授权流程
+                    page.close();
+                    new Page(act, root, iTop, iBottom, onChanged).build();
+                }
+            });
+            LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(-1, -2);
+            saveLp.topMargin = UiKit.dp(act, 12.0f);
+            card.addView(save, saveLp);
+
+            TextView create = UiKit.text(act, "去 GitHub 创建 OAuth App（记得勾 Device Flow）",
+                    12.0f, UiKit.ACCENT_INK, false);
+            create.setPadding(0, UiKit.dp(act, 12.0f), 0, 0);
+            create.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    browse(GitHubAuth.NEW_APP);
+                }
+            });
+            card.addView(create, new LinearLayout.LayoutParams(-1, -2));
+            box.addView(card, new LinearLayout.LayoutParams(-1, -2));
+        }
+
+        void buildFlow(LinearLayout box) {
+            box.addView(UiKit.section(act, "登录"), lp(18.0f));
+
+            codeBlock.setBackground(UiKit.tonal(act, 18.0f, UiKit.mix(UiKit.CARD, UiKit.INK, 0.05f)));
+            codeBlock.setPadding(UiKit.dp(act, 16.0f), UiKit.dp(act, 16.0f),
+                    UiKit.dp(act, 16.0f), UiKit.dp(act, 16.0f));
+            code.setTypeface(android.graphics.Typeface.MONOSPACE);
+            code.setLetterSpacing(0.08f);
+            code.setGravity(17);
+            codeBlock.addView(code, new LinearLayout.LayoutParams(-1, -2));
+            hint.setGravity(17);
+            LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(-1, -2);
+            hintLp.topMargin = UiKit.dp(act, 6.0f);
+            codeBlock.addView(hint, hintLp);
+            codeBlock.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    String s = code.getText() == null ? "" : code.getText().toString();
+                    if (s.length() == 0 || "…".equals(s)) {
+                        return;
+                    }
+                    copy(s);
+                    toast("验证码已复制");
+                }
+            });
+
+            LinearLayout card = card();
+            card.addView(codeBlock, new LinearLayout.LayoutParams(-1, -2));
+
+            LinearLayout.LayoutParams openLp = new LinearLayout.LayoutParams(-1, -2);
+            openLp.topMargin = UiKit.dp(act, 14.0f);
+            card.addView(open, openLp);
+            open.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    browse(GitHubAuth.VERIFY_PAGE);
+                }
+            });
+
+            LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(-1, -2);
+            statusLp.topMargin = UiKit.dp(act, 10.0f);
+            card.addView(status, statusLp);
+
+            retry.setVisibility(View.GONE);
+            LinearLayout.LayoutParams retryLp = new LinearLayout.LayoutParams(-1, -2);
+            retryLp.topMargin = UiKit.dp(act, 10.0f);
+            card.addView(retry, retryLp);
+            retry.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    retry.setVisibility(View.GONE);
+                    startFlow();
+                }
+            });
+
+            // 填错/换 App 时得能改回来 —— 没有这个入口，prefs 里那个错 id 就永远赖着
+            TextView changeId = UiKit.text(act, "更换 client id", 12.0f, UiKit.INK3, false);
+            changeId.setGravity(android.view.Gravity.CENTER);
+            changeId.setPadding(0, UiKit.dp(act, 14.0f), 0, 0);
+            changeId.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    GitHubAuth.setClientId(act, "");
+                    page.close();
+                    new Page(act, root, iTop, iBottom, onChanged).build();
+                }
+            });
+
+            box.addView(card, new LinearLayout.LayoutParams(-1, -2));
+            box.addView(changeId, new LinearLayout.LayoutParams(-1, -2));
+            startFlow();
+        }
+
+        View noteCard() {
+            LinearLayout card = card();
+            card.addView(small("建 Issue 需要 public_repo，这是 GitHub 给出的最小权限 —— 但它等于"
+                    + "「能往你名下所有公开仓库写 issue」。token 不上传、不进日志，随时可以在这里退出登录。"),
+                    new LinearLayout.LayoutParams(-1, -2));
+            return card;
+        }
+
+        // ---------------- 授权流程 ----------------
+
+        void startFlow() {
+            if (closed) {
+                return;
+            }
+            final String cid = GitHubAuth.clientId(act);
+            if (cid.length() == 0) {
+                status.setText("还没有配置 client id");
+                return;
+            }
+            code.setText("…");
+            status.setText("正在申请验证码…");
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        final GitHubAuth.Device d = GitHubAuth.start(cid);
+                        ui(new Runnable() {
+                            @Override
+                            public void run() {
+                                code.setText(d.userCode);
+                                status.setText("在授权页输入上面的码，这里会自动完成");
+                            }
+                        });
+                        loop(cid, d);
+                    } catch (Throwable th) {
+                        final String msg = word(th);
+                        ui(new Runnable() {
+                            @Override
+                            public void run() {
+                                code.setText("—");
+                                status.setText("申请验证码失败：" + msg);
+                                retry.setVisibility(View.VISIBLE);
+                            }
+                        });
+                    }
+                }
+            }, "gh-device").start();
+        }
+
+        void loop(String cid, GitHubAuth.Device d) {
+            int wait = d.interval;
+            long until = System.currentTimeMillis() + d.expiresIn * 1000L;
+            while (!closed) {
+                if (System.currentTimeMillis() >= until) {
+                    ui(new Runnable() {
+                        @Override
+                        public void run() {
+                            status.setText("验证码已过期，点下面重新获取");
+                            retry.setVisibility(View.VISIBLE);
+                        }
+                    });
+                    return;
+                }
+                try {
+                    Thread.sleep(wait * 1000L);
+                } catch (InterruptedException ie) {
+                    return;
+                }
+                if (closed) {
+                    return;
+                }
+                GitHubAuth.Poll p;
+                try {
+                    p = GitHubAuth.poll(cid, d.deviceCode);
+                } catch (Throwable th) {
+                    // 网络抖动不算失败：等一轮再试，14 分钟内都还有效
+                    continue;
+                }
+                if (GitHubAuth.OK.equals(p.status)) {
+                    final String token = p.token;
+                    final String login = GitHubAuth.whoami(token);
+                    GitHubAuth.save(act, token, login);
+                    ui(new Runnable() {
+                        @Override
+                        public void run() {
+                            toast(login.length() == 0 ? "已登录" : "已登录 @" + login);
+                            if (onChanged != null) {
+                                onChanged.run();
+                            }
+                            page.close();
+                        }
+                    });
+                    return;
+                }
+                if (GitHubAuth.SLOW_DOWN.equals(p.status)) {
+                    wait += 5;
+                    continue;
+                }
+                if (GitHubAuth.PENDING.equals(p.status)) {
+                    final int left = (int) Math.max(0, (until - System.currentTimeMillis()) / 1000L);
+                    ui(new Runnable() {
+                        @Override
+                        public void run() {
+                            status.setText("等待在 GitHub 上确认（还剩 "
+                                    + Math.max(1, left / 60) + " 分钟）");
+                        }
+                    });
+                    continue;
+                }
+                final String why = reasonOf(p.status, p.error);
+                ui(new Runnable() {
+                    @Override
+                    public void run() {
+                        status.setText(why);
+                        retry.setVisibility(View.VISIBLE);
+                    }
+                });
+                return;
+            }
+        }
+
+        String reasonOf(String status, String error) {
+            if (GitHubAuth.EXPIRED.equals(status)) {
+                return "验证码已过期，点下面重新获取";
+            }
+            if (GitHubAuth.DENIED.equals(status)) {
+                return "你在授权页点了拒绝";
+            }
+            if ("device_flow_disabled".equals(status)) {
+                return "这个 OAuth App 没开 Device Flow，去它的设置里打开";
+            }
+            if ("incorrect_client_credentials".equals(status)) {
+                return "client id 不对";
+            }
+            String tail = error == null || error.length() == 0 ? status : error;
+            return "授权失败：" + tail;
+        }
+
+        // ---------------- 小工具 ----------------
+
+        LinearLayout card() {
+            LinearLayout c = UiKit.column(act);
+            c.setBackground(UiKit.card(act, 20.0f));
+            c.setPadding(UiKit.dp(act, 16.0f), UiKit.dp(act, 15.0f),
+                    UiKit.dp(act, 16.0f), UiKit.dp(act, 15.0f));
+            return c;
+        }
+
+        TextView small(CharSequence s) {
+            return UiKit.text(act, s, 11.5f, UiKit.INK3, false);
+        }
+
+        LinearLayout.LayoutParams lp(float top) {
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+            p.topMargin = UiKit.dp(act, top);
+            return p;
+        }
+
+        void ui(final Runnable r) {
+            if (closed) {
+                return;
+            }
+            try {
+                act.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!closed) {
+                            r.run();
+                        }
+                    }
+                });
+            } catch (Throwable th) {
+                // 页面已经摘掉，别再往里写
+            }
+        }
+
+        void browse(String url) {
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                act.startActivity(i);
+            } catch (Throwable th) {
+                toast("打不开浏览器，手动访问 " + url);
+            }
+        }
+
+        void copy(String text) {
+            try {
+                ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(ClipData.newPlainText("user_code", text));
+            } catch (Throwable th) {
+                // 剪贴板不可用不影响在上面看码
+            }
+        }
+
+        void toast(String s) {
+            try {
+                Toast.makeText(act, s, Toast.LENGTH_SHORT).show();
+            } catch (Throwable th) {
+                // Activity 不在了
+            }
+        }
+
+        String word(Throwable th) {
+            String m = th.getMessage();
+            return m == null || m.length() == 0 ? th.getClass().getSimpleName() : m;
+        }
+    }
+}

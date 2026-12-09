@@ -7,13 +7,22 @@ name: rules-pack
 # 或者把正常跳转静默拦掉。所以判据仍然只有 scripts/check_pack.py 那一套
 # （只收拦截规则、act 不收 *、host 只能是 *），过了就写进 main。
 #
+# 入口为什么认正文标记、不认 label：GitHub 只允许有 push 权限的人给 Issue
+# 打标签，普通用户的 labels 字段会被静默丢弃。以前靠 ``label == rules-pack``
+# 触发，结果陌生人提交时 Action 根本不启动 —— Issue 建出来了，包永远不入库，
+# App 那边还以为「已提交、稍等自动收录」。现在 App 在正文第一行写
+# ``<!-- nojump-pack -->``，这里用 contains(body, ...) 认它；label 保留，
+# 方便维护者手动补触发老 Issue。
+#
 # 代价（必须知道）：有 GitHub 账号的人都能往这个公共库里写。
-# 挡不住恶意内容，只能靠包级上限（条数/体积）+ GitHub 自身的频率限制。
+# 能挡的只有三样：格式判据、包级上限（条数/体积）、同名包不许覆盖别人
+# （check_pack.py 用事件里的登录名做判据，App 伪造不了）。恶意内容挡不住。
+#
 # 出问题时的止损：删掉 rules/packs/<id>.json 并从 index.json 移除那一条，
 # App 端下一次刷新就看不到；已经拉过的用户可以在列表里「卸载」。
 #
 # 想恢复人工把关：把「直接入库」改回开 PR（push 分支 + gh pr create），
-# 再把 issues 事件的 label 收紧到只有维护者能打。
+# 或把下面的 if 收紧成 author_association == OWNER/MEMBER。
 
 on:
   issues:
@@ -31,7 +40,10 @@ permissions:
 
 jobs:
   publish:
-    if: contains(github.event.issue.labels.*.name, 'rules-pack')
+    # 认正文里的 App 标记（谁都能落），或维护者手动打的标签（兜底老 Issue）
+    if: >-
+      contains(github.event.issue.body, '<!-- nojump-pack') ||
+      contains(github.event.issue.labels.*.name, 'rules-pack')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -65,11 +77,18 @@ jobs:
             git fetch origin main
             git reset --hard origin/main
             python3 scripts/check_pack.py
+            # 清单以目录为准重建一次：check_pack.py 顺手写的那次曾经漏过
+            # （包里有了、清单里没有，App 端就是「提交了却没出现」），
+            # 这里是兜底，清单和 packs/ 永远对齐。
+            python3 scripts/reindex.py
+            # 提交前自查：清单里没有这个包就宁可失败，也不要回一句「已收录」
+            python3 scripts/check_index.py
             git add rules/
             if git diff --cached --quiet; then
               break
             fi
             git commit -m "rules: 收录「$NAME」（来自 #$N）"
+            git show --stat --oneline HEAD
             if git push origin HEAD:main; then
               changed=1
               break
@@ -88,8 +107,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           N=${{ github.event.issue.number }}
+          AUTHOR=${{ github.event.issue.user.login }}
           if [ "${{ steps.pub.outputs.changed }}" = "1" ]; then
-            gh issue comment "$N" --body "已通过校验并直接收录（没有人工审核这一步）。App 里打开「规则中心」刷新即可看到。"
+            # 标签由机器人补：提交者多半没有打标签的权限，App 也就不传了。
+            # 打上以后这个 Issue 在仓库列表里一眼能认出来。
+            gh issue edit "$N" --add-label rules-pack || true
+            gh issue comment "$N" --body "已通过校验并直接收录（没有人工审核这一步）。作者：@$AUTHOR。App 里打开「规则中心」刷新即可看到。"
             gh issue close "$N"
           elif [ "${{ steps.gen.outcome }}" = "failure" ]; then
             gh issue comment "$N" --body "校验没过，看上面那一步的日志（常见原因：整应用规则 *、放行规则、按域名过滤的规则）。改好再编辑本 Issue 就会重新触发。"

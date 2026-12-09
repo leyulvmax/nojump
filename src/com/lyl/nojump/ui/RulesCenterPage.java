@@ -2,9 +2,6 @@ package com.lyl.nojump.ui;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ClipData;
-import android.content.ClipboardManager;
-import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.net.Uri;
@@ -18,6 +15,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.lyl.nojump.core.Rules;
+import com.lyl.nojump.data.GitHubAuth;
 import com.lyl.nojump.data.PackInstaller;
 import com.lyl.nojump.data.PackIoAndroid;
 import com.lyl.nojump.data.PackSpec;
@@ -33,7 +31,7 @@ import java.util.List;
  *
  * <p>页面就两块：上面是仓库里的包（点「拉取」装进本机，已装的显示「卸载」，
  * 带搜索框按包名/应用/说明本地过滤），下面是「打包并提交」——把本机规则打成包，
- * 复制到剪贴板并打开仓库的 Issue 表单，由仓库里的 Action 校验后自动入库。
+ * 在应用内直接建一条 Issue（需要先登录一次 GitHub），由仓库里的 Action 校验后自动入库。
  *
  * <p>没有「填 token 直接写仓库」那条路了：它要求每个用户都是仓库协作者，
  * 而绝大多数人只是想分享自己的规则。写仓库的能力留在 RulesRemote.upload 里，
@@ -66,7 +64,7 @@ public final class RulesCenterPage {
         if (act == null || root == null) {
             return;
         }
-        new Page(act, SubPage.open(act, root, iTop, iBottom, "规则中心",
+        new Page(act, root, iTop, iBottom, SubPage.open(act, root, iTop, iBottom, "规则中心",
                 "从仓库拉包装进本机；想分享自己的规则就走「打包并提交」。")).build();
     }
 
@@ -76,7 +74,13 @@ public final class RulesCenterPage {
     private static final class Page {
 
         private final Activity act;
+        /** 宿主容器 + 顶栏内边距：登录页要叠在同一棵树里，得从这里开 */
+        private final FrameLayout root;
+        private final int iTop;
+        private final int iBottom;
         private final SubPage page;
+        /** 「GitHub 账号」行右侧：未登录 / @login */
+        private final TextView ghValue;
         /** 仓库信息右侧：包数量（搜索时是「匹配 N / M」） */
         private final TextView count;
         /** 仓库信息第二行：来源 / 取清单失败的原因 */
@@ -89,9 +93,20 @@ public final class RulesCenterPage {
         /** 最近一次取到的清单：搜索在本地过滤它，不再回源（清单就几十条） */
         private RulesRemote.Index last;
 
-        Page(Activity act, SubPage page) {
+        /** 当前搜索词：列表要能因为别的原因重画（收录 / 刷新），不能把搜索框的状态丢掉 */
+        private String query = "";
+
+        /** 刚提交、还在等仓库收录的那个包（id / 名字）；收录后清空 */
+        private String waitingId = "";
+        private String waitingName = "";
+
+        Page(Activity act, FrameLayout root, int iTop, int iBottom, SubPage page) {
             this.act = act;
+            this.root = root;
+            this.iTop = iTop;
+            this.iBottom = iBottom;
             this.page = page;
+            this.ghValue = UiKit.text(act, "", 12.5f, UiKit.INK3, false);
             // 数量做成小 chip：纯文字贴右边缘会显得像漏排的一个词
             this.count = UiKit.text(act, "", 11.5f, UiKit.INK3, true);
             this.count.setBackground(UiKit.tonal(act, 20.0f,
@@ -181,22 +196,60 @@ public final class RulesCenterPage {
             box.addView(sectionLabel("分享本机规则"));
             LinearLayout upCard = UiKit.column(act);
             upCard.setBackground(UiKit.card(act, 20.0f));
-            upCard.setPadding(UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f),
+            upCard.setPadding(UiKit.dp(act, 16.0f), UiKit.dp(act, 12.0f),
                     UiKit.dp(act, 16.0f), UiKit.dp(act, 14.0f));
             upCard.addView(UiKit.text(act,
                     "把本机规则打成包，提交到仓库 rules/ 下。放行规则和整应用规则不进包。",
                     12.5f, UiKit.INK3, false), new LinearLayout.LayoutParams(-1, -2));
+            // 提交只在应用内做：不跳浏览器、不碰剪贴板。代价是必须先登录一次，
+            // 所以原因写在按钮上方 —— 点下去被拦到登录页时，人得知道这是在干什么。
+            upCard.addView(UiKit.text(act,
+                    "提交在应用内完成（不跳浏览器）。第一次要先在「GitHub 账号」里填 Client ID 登录一次，"
+                            + "之后每次点这里都直接提交并自动等收录。",
+                    11.5f, UiKit.alpha(UiKit.INK3, 0.9f), false), top(6.0f));
 
-            // 唯一的上传通道：包进剪贴板，打开 Issue 表单，粘贴提交。
-            // 不直接写仓库（那需要 token + 写权限），也不在这里提 token 的事 ——
-            // 要填 token 就等于要求所有人都是协作者，那就不是「分享」了。
+            // 账号这一行既是状态也是入口：没登录时点「打包并提交」会被送到这里，
+            // 因为提交只在应用内做，而应用内提交必须有一个 token。
+            LinearLayout accRow = UiKit.row(act);
+            accRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            accRow.setMinimumHeight(UiKit.dp(act, 40.0f));
+            accRow.setClickable(true);
+            accRow.setBackground(UiKit.ripple(UiKit.tonal(act, 12.0f, 0),
+                    UiKit.alpha(UiKit.INK, 0.06f)));
+            accRow.addView(UiKit.text(act, "GitHub 账号", 13.5f, UiKit.INK, false),
+                    new LinearLayout.LayoutParams(0, -2, 1.0f));
+            accRow.addView(ghValue, new LinearLayout.LayoutParams(-2, -2));
+            LinearLayout.LayoutParams accChevLp = new LinearLayout.LayoutParams(
+                    UiKit.dp(act, 14.0f), UiKit.dp(act, 14.0f));
+            accChevLp.leftMargin = UiKit.dp(act, 6.0f);
+            accRow.addView(new Glyph(act, Glyph.CHEVRON, UiKit.alpha(UiKit.INK3, 0.9f)), accChevLp);
+            LinearLayout.LayoutParams accLp = new LinearLayout.LayoutParams(-1, -2);
+            accLp.topMargin = UiKit.dp(act, 8.0f);
+            upCard.addView(accRow, accLp);
+            accRow.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    GitHubLoginPage.open(act, root, iTop, iBottom, new Runnable() {
+                        @Override
+                        public void run() {
+                            refreshGh();
+                        }
+                    });
+                }
+            });
+
             final TextView submit = UiKit.button(act, "打包并提交", true);
             LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
-            subLp.topMargin = UiKit.dp(act, 12.0f);
+            subLp.topMargin = UiKit.dp(act, 10.0f);
             upCard.addView(submit, subLp);
             submit.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
+                    // 没登录就不往下走：先挑规则、打完包再告诉你「得登录」是最差的一种顺序
+                    if (GitHubAuth.token(act).length() == 0) {
+                        needLogin();
+                        return;
+                    }
                     pickRules();
                 }
             });
@@ -240,6 +293,8 @@ public final class RulesCenterPage {
             resCard.addView(result, new LinearLayout.LayoutParams(-1, -2));
             box.addView(resCard, new LinearLayout.LayoutParams(-1, -2));
 
+            refreshGh();
+
             page.action("刷新", UiKit.ACCENT, true, new Runnable() {
                 @Override
                 public void run() {
@@ -277,11 +332,21 @@ public final class RulesCenterPage {
         // ---------------- 清单 ----------------
 
         void refresh() {
+            refresh(false);
+        }
+
+        /**
+         * @param quiet 提交后的自动检查用：不把右上角改成「正在取清单」，
+         *              否则人只是提交了一个包，界面却像被重新加载了一次
+         */
+        void refresh(final boolean quiet) {
             if (loading) {
                 return;
             }
             loading = true;
-            setState("…", "正在取清单");
+            if (!quiet) {
+                setState("…", "正在取清单");
+            }
             new Thread(new Runnable() {
                 @Override
                 public void run() {
@@ -312,9 +377,29 @@ public final class RulesCenterPage {
             }, "rules-index").start();
         }
 
+        /**
+         * 清单到手后顺手看一眼「刚提交的那个包到了没」：到了就把结果区的话改掉，
+         * 免得人已经看到列表更新、结果区还停在「已提交 Issue #7」上。
+         */
         void render(RulesRemote.Index idx) {
             last = idx;
-            renderList("");
+            resolveSubmitted(idx);
+            renderList(query);
+        }
+
+        /** 提交过、还在等收录的那个包（id 由包名转 slug 得来，与仓库文件名同口径） */
+        void resolveSubmitted(RulesRemote.Index idx) {
+            if (waitingId.length() == 0) {
+                return;
+            }
+            RulesRemote.Entry e = idx.find(waitingId);
+            if (e == null || e.count <= 0) {
+                return;
+            }
+            String name = waitingName;
+            waitingId = "";
+            waitingName = "";
+            result.setText("「" + name + "」已收录（" + e.count + " 条），列表里已经能看到了。");
         }
 
         /** 按搜索词重画列表。清单没变时只做过滤，不重新取网络。 */
@@ -326,6 +411,7 @@ public final class RulesCenterPage {
             listCard.removeAllViews();
             final PackStore.Store meta = installed();
             final String q = query == null ? "" : query;
+            this.query = q;
             int total = last.packs.size();
             int hit = 0;
             for (int i = 0; i < total; i++) {
@@ -774,20 +860,21 @@ public final class RulesCenterPage {
         }
 
         /**
-         * 唯一的提交通道：打包 → 复制到剪贴板 → 打开 Issue 表单，让人自己粘贴提交。
+         * 唯一的提交通道：调 GitHub API 建一条带 rules-pack 标签的 Issue，
+         * 仓库里的 Action 校验后自动写进 main。
          *
-         * <p>为什么要复制而不是自动填：包可能有几十 KB，URL 装不下；而 GitHub 的
-         * Issue 表单又没法预填正文。剪贴板 + 一个空表单是这个约束下最短的路径。
-         * 仓库里的 Action 收到 Issue 后跑校验，通过就直接 commit 到 main —— 没有人工
-         * 合并那一步，但机器判据（只收拦截规则、不收 * 页面）不能省。
+         * <p>「复制到剪贴板 + 打开网页表单」那条兜底已经去掉了：它要求浏览器已登录、
+         * 要人自己粘、还得自己判断成没成功，三步里任何一步都可能断。既然结果都落在
+         * 同一个 Issue 上，不如把「登录一次」作为前提固定下来 —— 没登录就在入口拦住，
+         * 直接把人送到登录页，而不是给一条看起来能用、实际半截的路。
          */
         void doSubmit(final String name, final List<Rules.Rule> pool) {
-            result.setText("正在打包…");
+            result.setText("正在打包并提交…");
             new Thread(new Runnable() {
                 @Override
                 public void run() {
                     String text;
-                    String pack = null;
+                    boolean ok = false;
                     try {
                         RulesRemote.Built built = RulesRemote.buildPack(name, author(),
                                 RulesRemote.today(), pool);
@@ -796,14 +883,38 @@ public final class RulesCenterPage {
                             appendSkipped(sb, built, 6);
                             text = sb.toString();
                         } else {
-                            pack = built.json;
                             StringBuilder sb = new StringBuilder();
-                            sb.append("包（").append(built.accepted.size())
-                                    .append(" 条）已复制到剪贴板。\n\n")
-                                    .append("1. 在打开的页面里粘贴到「包内容」一栏（需要登录 GitHub）\n")
-                                    .append("2. 填一下包名，提交 Issue\n")
-                                    .append("3. 校验通过后自动入库，刷新列表就能看到\n\n")
-                                    .append("这个包作用于：").append(appsText(built.apps));
+                            int n = built.accepted.size();
+                            String apps = appsText(built.apps);
+                            String body = GitHubAuth.issueBody(built.json, apps, n);
+
+                            if (body.length() > GitHubAuth.MAX_BODY) {
+                                sb.append("这个包太大了：正文 ").append(body.length())
+                                        .append(" 字符，超过 Issue 上限 ").append(GitHubAuth.MAX_BODY)
+                                        .append("。\n\n少勾几条再提交一次。");
+                            } else {
+                                try {
+                                    // 不传标签：GitHub 只允许有 push 权限的人打标签，普通用户的
+                                    // labels 会被静默丢弃。正文里的标记才是入口判据，标签由
+                                    // Action 收录成功后自己补上（见 rules-pack.yml）。
+                                    GitHubAuth.Issue issue = GitHubAuth.createIssue(GitHubAuth.token(act),
+                                            RulesRemote.repoSlug(), "规则包：" + name, body, null);
+                                    ok = true;
+                                    sb.append("已提交 Issue #").append(issue.number).append("。\n\n")
+                                            .append("仓库校验后自动入库，这里会自动刷新（十几秒到一分钟），")
+                                            .append("不用手动点。\n\n")
+                                            .append("这个包作用于：").append(apps);
+                                } catch (Throwable th) {
+                                    String m = msg(th);
+                                    if (m.contains("登录已失效")) {
+                                        GitHubAuth.clear(act);
+                                        m = m + "，重新登录后再点一次";
+                                    }
+                                    sb.append("没交上去：").append(m).append("\n\n")
+                                            .append("包还在，把上面的问题解决后再点一次「打包并提交」。\n\n")
+                                            .append("这个包作用于：").append(apps);
+                                }
+                            }
                             if (!built.skipped.isEmpty()) {
                                 sb.append("\n\n跳过 ").append(built.skipped.size()).append(" 条：");
                                 appendSkipped(sb, built, 4);
@@ -814,20 +925,66 @@ public final class RulesCenterPage {
                         text = "打包失败：" + msg(th);
                     }
                     final String show = text;
-                    final String payload = pack;
-                    final String title = name;
+                    final boolean submitted = ok;
+                    final String pid = RulesRemote.slug(name);
+                    final String pname = name;
                     act.runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
                             result.setText(show);
-                            if (payload != null) {
-                                copy(payload);
-                                openIssue(title);
+                            refreshGh();
+                            if (submitted) {
+                                // 提交成功后盯着清单：三次查询覆盖「Action 排队 -> 写完清单」
+                                // 这段最常见的窗口，人不用为了看结果反复点刷新。
+                                waitingId = pid;
+                                waitingName = pname;
+                                scheduleCheck(15000L);
+                                scheduleCheck(45000L);
+                                scheduleCheck(90000L);
                             }
                         }
                     });
                 }
             }, "rules-submit").start();
+        }
+
+        /** 收录检查：到点时清单里还没有这个包，就再拉一次（静默，不动右上角） */
+        void scheduleCheck(long delay) {
+            page.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (waitingId.length() == 0 || page.getParent() == null || loading) {
+                        return;
+                    }
+                    refresh(true);
+                }
+            }, delay);
+        }
+
+        /** 没登录时的入口：不提交，直接把人送到登录页（Client ID 填完才走得下去） */
+        void needLogin() {
+            result.setText("提交在应用内完成，要先登录一次 GitHub。"
+                    + "下面的页面里填 OAuth App 的 Client ID，按提示在浏览器输一次码；"
+                    + "授权完回来再点「打包并提交」就不用再出去了。");
+            GitHubLoginPage.open(act, root, iTop, iBottom, new Runnable() {
+                @Override
+                public void run() {
+                    refreshGh();
+                }
+            });
+        }
+
+        /** 账号行之状态：登录了显示 @login（没有用户名就只说「已登录」） */
+        void refreshGh() {
+            boolean on = GitHubAuth.token(act).length() > 0;
+            String login = GitHubAuth.login(act);
+            if (!on) {
+                ghValue.setText("未登录");
+                ghValue.setTextColor(UiKit.INK3);
+            } else {
+                ghValue.setText(login.length() == 0 ? "已登录" : "@" + login);
+                ghValue.setTextColor(UiKit.ACCENT_INK);
+            }
         }
 
         void appendSkipped(StringBuilder sb, RulesRemote.Built built, int max) {
@@ -918,26 +1075,6 @@ public final class RulesCenterPage {
                         }
                     })
                     .show();
-        }
-
-        void copy(String text) {
-            try {
-                ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
-                if (cm != null) {
-                    cm.setPrimaryClip(ClipData.newPlainText("nojump-pack", text));
-                }
-            } catch (Throwable th) {
-                result.setText(result.getText() + "\n\n（复制到剪贴板失败，请手动导出包文件）");
-            }
-        }
-
-        void openIssue(String name) {
-            try {
-                act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(RulesRemote.issueUrl(name))));
-            } catch (Throwable th) {
-                result.setText(result.getText() + "\n\n（打不开浏览器，请手动访问 "
-                        + RulesRemote.ISSUE_URL + "）");
-            }
         }
 
         LinearLayout.LayoutParams top(float dp) {

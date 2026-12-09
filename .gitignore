@@ -11,3 +11,9 @@ test/stub/
 test/bin/
 test/logs/
 test/.srcs
+
+# 本机调试产物：adb 截图、uiautomator dump、打包出来的 apk（发版走 Release，不进仓库）
+u_*.xml
+g_*.png
+v2*.png
+*.apk
