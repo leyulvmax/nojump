@@ -1,0 +1,80 @@
+{
+  "format": "nojump-pack",
+  "schema": 1,
+  "version": 8,
+  "name": "91",
+  "author": "",
+  "updated": "2026-12-09",
+  "rules": [
+    {
+      "src": "com.kugou.android",
+      "dst": "com.tencent.mm",
+      "host": "*",
+      "act": "com.tencent.mm.plugin.appbrand.*",
+      "allow": false
+    },
+    {
+      "src": "com.kugou.android",
+      "dst": "com.tencent.mm",
+      "host": "*",
+      "act": "com.tencent.mm.ui.LauncherUI",
+      "allow": false
+    },
+    {
+      "src": "com.wrongchao.v2vpn",
+      "dst": "com.android.vending",
+      "host": "*",
+      "act": "com.google.android.finsky.activities.MarketDeepLinkHandlerActivity",
+      "allow": false
+    },
+    {
+      "src": "com.coolapk.market",
+      "dst": "com.coolapk.market",
+      "host": "*",
+      "act": "com.coolapk.market.view.splash.SplashAdActivity",
+      "allow": false
+    },
+    {
+      "src": "com.coolapk.market",
+      "dst": "com.coolapk.market",
+      "host": "*",
+      "act": "com.bytedance.sdk.openadsdk.core.activity.base.TTVideoWebPageActivity",
+      "allow": false
+    },
+    {
+      "src": "com.coolapk.market",
+      "dst": "com.coolapk.market",
+      "host": "*",
+      "act": "com.bytedance.sdk.openadsdk.core.activity.base.TTDelegateActivity",
+      "allow": false
+    },
+    {
+      "src": "com.coolapk.market",
+      "dst": "com.coolapk.market",
+      "host": "*",
+      "act": "com.bytedance.sdk.openadsdk.core.component.reward.activity.TTFullScreenVideoActivity",
+      "allow": false
+    },
+    {
+      "src": "com.xyhui",
+      "dst": "com.xyhui",
+      "host": "*",
+      "act": "cj.mobile.blk.base.activity.PortraitTransparentAdActivity",
+      "allow": false
+    },
+    {
+      "src": "com.xyhui",
+      "dst": "com.xyhui",
+      "host": "*",
+      "act": "cj.mobile.fw.activity.PtgInteractionPortraitActivity",
+      "allow": false
+    },
+    {
+      "src": "com.xyhui",
+      "dst": "com.xyhui",
+      "host": "*",
+      "act": "com.beizi.ad.v2.activity.BZDpActivity",
+      "allow": false
+    }
+  ]
+}
