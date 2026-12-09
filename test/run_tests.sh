@@ -98,6 +98,7 @@ PackCondTest
 PackMetaTest
 PackPathTest
 PackSpecTest
+PackStatsTest
 PackStoreTest
 PackTxnTest
 ReqCopyTest
@@ -155,6 +156,19 @@ if [ -z "$TESTS" ] || [ "$TESTS" = "check_pack_test" ]; then
     fi
     lastp=$(tail -1 "$plog" | tr -d '\r' | cut -c1-60)
     printf '%-11s %-40s %s\n' "$mark" check_pack_test "$lastp"
+fi
+
+# 赞 / 安装数的汇总脚本：同一份 stats.json 决定列表上显示什么，数错了没人看得出来
+# （数字就是个数字），所以认卡、去重、顺序这三条要有离线断言。
+if [ -z "$TESTS" ] || [ "$TESTS" = "stats_test" ]; then
+    slog="$LOG/stats_test.log"
+    if python "$HERE/stats_test.py" > "$slog" 2>&1; then
+        pass=$((pass + 1)); mark=PASS
+    else
+        fail=$((fail + 1)); mark=FAIL
+    fi
+    lasts=$(tail -1 "$slog" | tr -d '\r' | cut -c1-60)
+    printf '%-11s %-40s %s\n' "$mark" stats_test "$lasts"
 fi
 
 echo

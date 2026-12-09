@@ -1,0 +1,66 @@
+name: rules-stats
+
+# 汇总「赞」和「我装了」：两者都是统计卡 Issue 上的 reaction（👍 / 👀），
+# 由 scripts/stats.py 数出来写成 rules/stats.json，App 直接从三个下载源读。
+#
+# 为什么只能定时跑：给 Issue 加 reaction 不会产生任何 issues 事件，
+# GitHub 也没有「reaction 变化」的 webhook 类型，所以没有可订阅的触发点。
+# 3 小时一次是折中 —— 再密 GitHub 的 schedule 也不保证准时（高峰能迟几十分钟），
+# 再疏列表上的数字就太旧了。想立刻刷新：Actions 里手动跑一次本 workflow。
+#
+# 本 workflow 也会给还没建统计卡的包补一张卡（旧包、种子包都没有卡）。
+# 卡片正文带 `<!-- nojump-stats:id -->`，与入库用的 `<!-- nojump-pack` 区分开，
+# 所以不会把入库 Action 误触发。
+
+on:
+  schedule:
+    - cron: "23 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+# 与入库 Action 抢的是同一个 index.json/stats.json 分支，串行跑省得互相踩
+concurrency:
+  group: rules-stats
+  cancel-in-progress: false
+
+jobs:
+  aggregate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: 数一遍并写回
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          git config user.name  "nojump-bot"
+          git config user.email "bot@users.noreply.github.com"
+          # 建卡和写文件都要在最新的 main 上做；push 被拒就重来（重新数一遍，别 rebase 二进制）
+          for i in 1 2 3; do
+            git fetch origin main
+            git reset --hard origin/main
+            python3 scripts/stats.py
+            git add rules/stats.json 2>/dev/null || true
+            if git diff --cached --quiet; then
+              echo "没有变化，不提交"
+              exit 0
+            fi
+            git commit -m "rules: 汇总赞与安装数"
+            git show --stat --oneline HEAD
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::连续三次都没推上去（分支保护或并发）"
+          exit 1

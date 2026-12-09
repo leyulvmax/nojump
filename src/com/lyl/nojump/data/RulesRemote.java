@@ -164,6 +164,20 @@ public final class RulesRemote {
          * {@link PackSpec.Parsed#allowCount()}。这里只负责让列表在下载前就给人一个提示。
          */
         public int allowCount = 0;
+        /**
+         * 赞数 / 「我装了」的人数。来自 {@code rules/stats.json}（见 {@link PackStats}），
+         * <b>不在清单里</b>：清单由入库流程重建，数字由定时汇总更新，两者分开才不会互相覆盖。
+         * 取不到 stats 时是 0 —— 只表示「没数到」，不代表真的没人用。
+         */
+        public int likes = 0;
+        public int installs = 0;
+        /**
+         * 这个包的统计卡（Issue 号）。0 = 还没有卡，此时不能投票。
+         *
+         * <p>投票＝给这张 Issue 加一条 reaction，所以必须知道卡号；卡号只可能来自
+         * stats.json —— 包可以更新无数次，赞都攒在同一张卡上，不跟着提交 Issue 走。
+         */
+        public int issue = 0;
 
         public String subtitle() {
             StringBuilder sb = new StringBuilder();
@@ -189,6 +203,8 @@ public final class RulesRemote {
         public final List<Entry> packs = new ArrayList<Entry>();
         /** 这份清单是从哪个源拿到的（给页面显示，排查用） */
         public String source = "";
+        /** 拿到清单的那个源的完整前缀（拉 stats.json 用；空 = 不知道，跳过） */
+        public String base = "";
 
         public Entry find(String id) {
             for (int i = 0; i < packs.size(); i++) {
@@ -233,6 +249,7 @@ public final class RulesRemote {
                     try {
                         Index idx = parseIndex(get(base + INDEX + bust, MAX_INDEX_BYTES));
                         idx.source = hostOf(base);
+                        idx.base = base;
                         q.offer(idx);
                     } catch (Throwable th) {
                         synchronized (fails) {
@@ -250,7 +267,11 @@ public final class RulesRemote {
         try {
             Object got = q.poll(SOURCE_WAIT_MS, TimeUnit.MILLISECONDS);
             if (got instanceof Index) {
-                return (Index) got;
+                Index idx = (Index) got;
+                // 顺手把赞/安装数贴上去：同一个源、同一个时间戳，取不到就算了。
+                // 放在这里而不是各线程里，是为了不让「等清单」再多等一次超时。
+                PackStats.attach(idx);
+                return idx;
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

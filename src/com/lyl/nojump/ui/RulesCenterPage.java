@@ -19,6 +19,7 @@ import com.lyl.nojump.data.GitHubAuth;
 import com.lyl.nojump.data.PackInstaller;
 import com.lyl.nojump.data.PackIoAndroid;
 import com.lyl.nojump.data.PackSpec;
+import com.lyl.nojump.data.PackStats;
 import com.lyl.nojump.data.PackStore;
 import com.lyl.nojump.data.RulesRemote;
 import com.lyl.nojump.data.RulesRepo;
@@ -414,6 +415,8 @@ public final class RulesCenterPage {
          */
         void render(RulesRemote.Index idx) {
             last = idx;
+            // 本地投过的那几个包，数字不能被还没汇总的 stats.json 拉回去
+            PackStats.applyLocal(act, idx);
             resolveSubmitted(idx);
             renderList(query);
         }
@@ -556,6 +559,20 @@ public final class RulesCenterPage {
                 col.addView(desc, descLp);
             }
 
+            if (e.issue > 0) {
+                // 赞 / 我装了：数字来自 stats.json，投票＝给这个包的统计卡加一条 reaction。
+                // 没有统计卡（issue=0）就不显示 —— 点了也没处记，不如不给按钮。
+                LinearLayout votes = UiKit.row(act);
+                votes.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                LinearLayout.LayoutParams voteLp = new LinearLayout.LayoutParams(-1, -2);
+                voteLp.topMargin = UiKit.dp(act, 6.0f);
+                votes.addView(voteChip(e, false), new LinearLayout.LayoutParams(-2, -2));
+                LinearLayout.LayoutParams instLp = new LinearLayout.LayoutParams(-2, -2);
+                instLp.leftMargin = UiKit.dp(act, 8.0f);
+                votes.addView(voteChip(e, true), instLp);
+                col.addView(votes, voteLp);
+            }
+
             row.addView(col, new LinearLayout.LayoutParams(0, -2, 1.0f));
             LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(-2, -2);
             btnLp.leftMargin = UiKit.dp(act, 10.0f);
@@ -563,9 +580,91 @@ public final class RulesCenterPage {
             return row;
         }
 
+        // ---------------- 赞 / 我装了 ----------------
+
+        /**
+         * 一个小胶囊：没投过是灰底「赞 / 我装了」，投过是亮底「已赞 12 / 已装 34」。
+         *
+         * <p>两个都要用户主动点：reaction 是公开的，谁都能看到「某某账号装了这个包」，
+         * 安装成功后自动上报等于替用户公开使用记录。
+         */
+        TextView voteChip(final RulesRemote.Entry e, final boolean install) {
+            boolean on = install ? PackStats.installed(act, e.id) : PackStats.liked(act, e.id);
+            TextView chip = UiKit.pill(act, voteText(e, install, on),
+                    UiKit.LINE_SOFT, UiKit.INK3);
+            chip.setPadding(UiKit.dp(act, 11.0f), UiKit.dp(act, 5.0f),
+                    UiKit.dp(act, 11.0f), UiKit.dp(act, 5.0f));
+            styleChip(chip, on, install);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    doVote(e, install, (TextView) v);
+                }
+            });
+            return chip;
+        }
+
+        void styleChip(TextView chip, boolean on, boolean install) {
+            int bg = on ? (install ? UiKit.OK_SOFT : UiKit.ACCENT_SOFT) : UiKit.LINE_SOFT;
+            int fg = on ? (install ? UiKit.OK : UiKit.ACCENT_INK) : UiKit.INK3;
+            chip.setTextColor(fg);
+            chip.setBackground(UiKit.tonal(act, 20.0f, bg));
+        }
+
+        String voteText(RulesRemote.Entry e, boolean install, boolean on) {
+            int n = install ? e.installs : e.likes;
+            if (install) {
+                return on ? "已装 " + n : (n > 0 ? "装了 " + n : "我装了");
+            }
+            return on ? "已赞 " + n : (n > 0 ? n + " 赞" : "赞");
+        }
+
+        /**
+         * 投一票（再点一次是撤销）。
+         *
+         * <p>没登录直接送去登录页，不在这里半途失败 —— 与提交那条路保持一致。
+         * 投完立刻回读卡上的真实条数，所以不用等下一次汇总（最长 3 小时）才看见数字变。
+         */
+        void doVote(final RulesRemote.Entry e, final boolean install, final TextView chip) {
+            if (GitHubAuth.token(act).length() == 0) {
+                needLogin();
+                return;
+            }
+            chip.setEnabled(false);
+            result.setText(install ? "正在记「我装了」…" : "正在记「赞」…");
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    String text;
+                    try {
+                        PackStats.vote(act, e, install);
+                        boolean on = install ? PackStats.installed(act, e.id)
+                                : PackStats.liked(act, e.id);
+                        text = on
+                                ? (install ? "已记上「我装了」。同一个账号只算一次。"
+                                        : "已记上「赞」。同一个账号只算一次。")
+                                : "已撤销。";
+                    } catch (Throwable th) {
+                        text = "没记上：" + msg(th);
+                    }
+                    final String out = text;
+                    act.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            chip.setEnabled(true);
+                            boolean on = install ? PackStats.installed(act, e.id)
+                                    : PackStats.liked(act, e.id);
+                            chip.setText(voteText(e, install, on));
+                            styleChip(chip, on, install);
+                            result.setText(out);
+                        }
+                    });
+                }
+            }, "rules-vote").start();
+        }
+
         /** 「12 条 · 第 2 版 · 12/08」——不含 desc，desc 单独一行 */
-        String metaLine(RulesRemote.Entry e) {
-            StringBuilder sb = new StringBuilder();
+        String metaLine(RulesRemote.Entry e) {            StringBuilder sb = new StringBuilder();
             sb.append(e.count).append(" 条");
             if (e.allowCount > 0) {
                 sb.append(" · 含 ").append(e.allowCount).append(" 条放行");
