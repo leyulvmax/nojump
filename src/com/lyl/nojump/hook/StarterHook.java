@@ -906,10 +906,32 @@ public final class StarterHook {
         // 但只有「唤起小程序」的请求才记：桌面启动微信、分享到微信、登录授权同样是
         // 「某应用 → 微信」，记下来之后十秒内微信自己开小程序会被当成外部唤起的中间跳，
         // 直接静默挡掉（用户反馈：没点拦截，小程序却打不开）。
-        if ("com.tencent.mm".equals(decisionDecide.targetPkg)
-                && !"com.tencent.mm".equals(strCallingPackage)
-                && Engine.looksLikeAppBrandLaunch(intent)) {
-            AppBrandWatch.note(strCallingPackage);
+        //
+        // 中国银行这类的微信 OpenSDK 唤起是另一副样子：外层只起 com.tencent.mm.ui.LauncherUI，
+        // Intent 上没有 weixin:// 链接也没有小程序类名（参数都在 extras 里），上面这条强判据
+        // 认不出；而通道 B 的内层跳（WXBizEntryActivity 带 weixin://dl/jumpWxa/、代理页）
+        // 就在几十到两三百毫秒后到达。不记的话内层跳的发起方永远是「微信」，
+        // 既认不出外部 App，还会被「微信 → 微信 小程序」的旧规则垫掉。
+        // 所以对非桌面的外部调用方补一条弱信号（短窗口，见 AppBrandWatch.WEAK_WINDOW_MS）。
+        if ("com.tencent.mm".equals(decisionDecide.targetPkg)) {
+            if (!"com.tencent.mm".equals(strCallingPackage)
+                    && Engine.looksLikeAppBrandLaunch(intent)) {
+                AppBrandWatch.note(strCallingPackage);
+            } else if (strCallingPackage != null && !strCallingPackage.isEmpty()
+                    && !"com.tencent.mm".equals(strCallingPackage)
+                    && !Engine.isShellCaller(strCallingPackage)
+                    && Engine.isWechatLauncher(intent)) {
+                AppBrandWatch.noteWeak(strCallingPackage);
+            }
+            // 外层这一跳被拦下（规则拦截 / 应用黑名单）也一样要收住内层：微信可能仍从通道 B
+            // 收到请求并接着起 WXBizEntryActivity / 代理页 / 容器页 —— 那边判不到黑名单，
+            // 没这个窗口就会冒出一次「某应用 → 微信（小程序）」的询问，或者直接被旧规则放走。
+            if (decisionDecide.action == 2
+                    && strCallingPackage != null && !strCallingPackage.isEmpty()
+                    && !"com.tencent.mm".equals(strCallingPackage)
+                    && (Engine.isWechatLauncher(intent) || Engine.isWechatBizEntry(intent))) {
+                AppBrandWatch.noteAsk();
+            }
         }
         // 目标页面只解析一次：这条链路上「记录」和「确认框的 EXTRA_ACT」都要它。
         String strActResolved = (RuleStore.get().keepLog || decisionDecide.action == 1)

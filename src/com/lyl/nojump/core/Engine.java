@@ -294,18 +294,21 @@ public final class Engine {
             if (Diag.first("appbrand-act:" + strProxyAct)) {
                 Diag.log("小程序链路页面=" + strProxyAct + " caller=" + str);
             }
-            // 「记住选择」写出来的规则，src 是真实发起方（虎牙、波点……），而这一跳的 caller
+            // 「记住选择」写出来的规则，src 是真实发起方（虎牙、波点、中国银行……），而这一跳的 caller
             // 是微信自己。照 caller 查规则永远查不到，用户点了「以后都拒绝」还是会被一次次地问。
             // 所以用 AppBrandWatch 记下的发起方去查；页面级规则优先于包级规则。
             //
             // 但发起方不一定拿得到：微信自己被 PendingIntent / 自己的 IPC 唤起时，
             // ActivityStarter 这一层根本看不到外部应用，AppBrandWatch 是空的，弹框上写的
-            // 就是「微信」。这时候用户点「记住」，规则就存在 微信 → 微信 名下。以前这里
-            // 只查发起方，于是这条规则永远查不到 —— 用户眼里就是「存了规则还一直问」。
-            // 现在两个都查：先真实发起方，再 caller 自己。
+            // 就是「微信」。这时候用户点「记住」，规则就存在 微信 → 微信 名下。
+            //
+            // 「两个都查」只用于发起方拿不到的时候。一旦拿到了外部发起方，就只认它的规则 ——
+            // 以前不管拿没拿到都把 caller（微信）再查一遍，于是只要存过一条「微信 → 微信 小程序允许」
+            // （在来源显示成微信的弹框上点了允许，或在全部询问模式里顺手记住），任何外部 App
+            // 唤起小程序都会垫着这条规则静默放行：弹框永远不弹，拒绝/询问都拦不住。
             String strOrigin = AppBrandWatch.recent();
             String[] strSrcs = (strOrigin != null && !strOrigin.equals(packageName))
-                    ? new String[]{strOrigin, str}
+                    ? new String[]{strOrigin}
                     : new String[]{str};
             for (String strSrc : strSrcs) {
                 if (strSrc == null || strSrc.length() == 0) {
@@ -548,6 +551,16 @@ public final class Engine {
                 }
                 // 走到这里说明没有任何显式规则命中，只能是问（或命中刚批准的流程链）
                 decisionBlock = askOrFlow("cross-app", packageName, strHostOf, str);
+                if (decisionBlock.action == 1 && rules.wxPkg != null
+                        && rules.wxPkg.equals(packageName)
+                        && str != null && !rules.wxPkg.equals(str)
+                        && (isWechatLauncher(intent) || isWechatBizEntry(intent))) {
+                    // 外部 App 起微信主界面并已经弹了框：微信可能正从另一条通道（OpenSDK 的
+                    // IPC / Service）被唤起，紧接着就会自己起 WXBizEntryActivity、代理页。
+                    // 记下「刚问过」，让那些内层跳走 appbrand-dedup / appbrand-wakeup 静默等待 ——
+                    // 否则用户会先被问一次「某应用 → 微信」，紧接着又被问一次「微信（小程序）」。
+                    AppBrandWatch.noteAsk();
+                }
                 return (!rules.logOnly || decisionBlock.action == 0) ? decisionBlock : Decision.allow("logonly:" + decisionBlock.reason, packageName, strHostOf);
             }
             // 带 URI 授权的跳转（分享文件、装 APK、相机→相册）：这是第三方应用
@@ -920,7 +933,7 @@ public final class Engine {
     }
 
     /** 微信主界面。外部唤起小程序的第二跳就是它 */
-    private static boolean isWechatLauncher(Intent intent) {
+    public static boolean isWechatLauncher(Intent intent) {
         try {
             ComponentName component = intent == null ? null : intent.getComponent();
             String className = component == null ? null : component.getClassName();
@@ -955,7 +968,7 @@ public final class Engine {
      * 所以识别不了内容，只能认类名。它一旦起来就会把微信的任务整个提到前台，
      * 用户看到的就是「先闪一下微信，再弹我们的框」。
      */
-    private static boolean isWechatBizEntry(Intent intent) {
+    public static boolean isWechatBizEntry(Intent intent) {
         try {
             ComponentName component = intent == null ? null : intent.getComponent();
             String className = component == null ? null : component.getClassName();
@@ -967,8 +980,18 @@ public final class Engine {
         }
     }
 
-    /** weixin://dl/business/... 或 weixin://dl/businessPay —— 小程序跳转专用 */
-    private static boolean isMiniProgramUri(android.net.Uri uri) {        try {
+    /**
+     * 微信小程序专用的 weixin:// 链接。
+     *
+     * <ul>
+     *   <li>{@code weixin://dl/business/...}：H5 唤起小程序的经典（官方最早）协议；</li>
+     *   <li>{@code weixin://dl/jumpWxa/?appid=...&path=...}：微信 OpenSDK / 新版跳转用的
+     *       「跳到小程序」协议。中国银行这类 App 唤起小程序走的就是它 —— 以前只认 business，
+     *       这一跳落到 WXBizEntryActivity 后被当成普通「微信内部翻页」放行了。</li>
+     * </ul>
+     */
+    private static boolean isMiniProgramUri(android.net.Uri uri) {
+        try {
             if (uri == null) {
                 return false;
             }
@@ -978,7 +1001,11 @@ public final class Engine {
                 return false;
             }
             String path = uri.getPath();
-            return path != null && path.toLowerCase().indexOf("business") >= 0;
+            if (path == null) {
+                return false;
+            }
+            String lower = path.toLowerCase();
+            return lower.indexOf("business") >= 0 || lower.indexOf("jumpwxa") >= 0;
         } catch (Throwable unused) {
             return false;
         }

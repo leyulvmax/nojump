@@ -15,6 +15,18 @@ public final class AppBrandWatch {
     private static final long WINDOW_MS = 10000L;
 
     /**
+     * 「外部应用只起了微信主界面」这类弱信号的窗口。
+     *
+     * 微信 OpenSDK 唤起小程序时，外层那一跳只是 {@code com.tencent.mm.ui.LauncherUI}，
+     * Intent 上既没有 weixin:// 链接也没有小程序类名（参数全在 extras 里），从判据上
+     * 认不出它和小程序有关；但微信随后从自己的进程里起 WXBizEntryActivity /
+     * AppBrandLaunchProxyUI，那几跳才是真信号（实测间隔 ~0.3s）。所以外层照记，
+     * 但只留一个短窗口 —— 应用只是「打开微信」「微信登录」「分享到微信」时窗口很快过期，
+     * 不会把十几秒后用户自己在微信里点的小程序算到它头上。
+     */
+    private static final long WEAK_WINDOW_MS = 2500L;
+
+    /**
      * 「刚问过」的判定窗口。
      *
      * 外部唤起小程序时会同时冒出两条请求：外层的「酷狗 → 微信」和微信自己的
@@ -43,6 +55,8 @@ public final class AppBrandWatch {
 
     private static volatile long ts;
     private static volatile String pkg;
+    private static volatile long weakTs;
+    private static volatile String weakPkg;
     private static volatile long askTs;
     private static volatile long innerTs;
     private static volatile long allowTs;
@@ -60,13 +74,30 @@ public final class AppBrandWatch {
         ts = now();
     }
 
+    /**
+     * 弱信号：外部应用只是起了微信主界面（微信 OpenSDK 的常见形态），没有小程序特征。
+     *
+     * 不覆盖 {@link #note} 记下的强信号；只有强信号不在窗口内时 {@link #recent()} 才看它。
+     */
+    public static void noteWeak(String caller) {
+        if (caller == null || caller.isEmpty() || caller.startsWith("uid:")) {
+            return;
+        }
+        weakPkg = caller;
+        weakTs = now();
+    }
+
     /** 窗口内的发起方；没有或过期返回 null */
     public static String recent() {
         long at = ts;
-        if (at <= 0 || now() - at > WINDOW_MS) {
-            return null;
+        if (at > 0 && pkg != null && now() - at <= WINDOW_MS) {
+            return pkg;
         }
-        return pkg;
+        long wat = weakTs;
+        if (wat > 0 && weakPkg != null && now() - wat <= WEAK_WINDOW_MS) {
+            return weakPkg;
+        }
+        return null;
     }
 
     /** 刚给用户弹过小程序确认框（还没做决定） */
@@ -118,6 +149,8 @@ public final class AppBrandWatch {
     public static void clear() {
         ts = 0L;
         pkg = null;
+        weakTs = 0L;
+        weakPkg = null;
         askTs = 0L;
         innerTs = 0L;
         allowTs = 0L;

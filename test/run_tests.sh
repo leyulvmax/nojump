@@ -106,6 +106,7 @@ RuleAuditTest
 RuleTest
 com.lyl.nojump.core.TokenRegistryTest
 com.lyl.nojump.core.UpdatePickerTest
+WeChatJumpTest
 "
 
 # 已知在 JVM 下跑不完：依赖真实 android.content.Intent 实例（new Intent / 类型转换）。

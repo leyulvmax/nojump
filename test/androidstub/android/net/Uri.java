@@ -54,6 +54,28 @@ public class Uri {
         return i > 0 ? this.raw.substring(i + 3) : null;
     }
 
+    /** 路径部分（含开头的 /，不含 ?query / #fragment）；没有路径返回空串。 */
+    public String getPath() {
+        int i = this.raw.indexOf("://");
+        if (i <= 0) {
+            return null;
+        }
+        String rest = this.raw.substring(i + 3);
+        int slash = rest.indexOf('/');
+        if (slash < 0) {
+            return "";
+        }
+        int end = rest.length();
+        for (int k = slash; k < rest.length(); k++) {
+            char c = rest.charAt(k);
+            if (c == '?' || c == '#') {
+                end = k;
+                break;
+            }
+        }
+        return rest.substring(slash, end);
+    }
+
     @Override
     public String toString() {
         return this.raw;
