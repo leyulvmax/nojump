@@ -472,7 +472,9 @@ public class Rules {
             rulesDefaults.wxPayCmd = jSONObject.optInt("wxPayCmd", 5);
             rulesDefaults.wxPkg = jSONObject.optString("wxPkg", "com.tencent.mm");
             rulesDefaults.aliPkg = jSONObject.optString("aliPkg", "com.eg.android.AlipayGphone");
-            rulesDefaults.payBackTtlSec = jSONObject.optInt("payBackTtlSec", 300);
+            // 0 会把「支付回程」窗口直接关死（老配置里残留过 0），退回默认 5 分钟
+            int payTtl = jSONObject.optInt("payBackTtlSec", 300);
+            rulesDefaults.payBackTtlSec = payTtl > 0 ? payTtl : 300;
             if (jSONObject.has("systemAppExceptions")) {
                 rulesDefaults.systemAppExceptions.clear();
                 rulesDefaults.systemAppExceptions.addAll(list(jSONObject.optJSONArray("systemAppExceptions")));

@@ -81,6 +81,16 @@ public class RuleTest {
                 .equals(new Rules.Rule("a", "b", "*", "a.B", true).key()), "key includes act");
         check(new Rules.Rule("a", "b", "*", "", true).act.equals("*"), "empty act -> star");
 
+        // payBackTtlSec=0 是坏配置（残留值）：会把支付回程窗口直接关死，读入按默认 5 分钟兜底
+        Rules rDefault = Rules.fromJson("{}");
+        check(rDefault.payBackTtlSec == 300, "payBackTtlSec default 300, actual " + rDefault.payBackTtlSec);
+        Rules rZero = Rules.fromJson("{\"payBackTtlSec\":0}");
+        check(rZero.payBackTtlSec == 300, "payBackTtlSec 0 falls back to default 300, actual " + rZero.payBackTtlSec);
+        Rules rFive = Rules.fromJson("{\"payBackTtlSec\":5}");
+        check(rFive.payBackTtlSec == 5, "payBackTtlSec explicit 5 kept, actual " + rFive.payBackTtlSec);
+        Rules rNeg = Rules.fromJson("{\"payBackTtlSec\":-1}");
+        check(rNeg.payBackTtlSec == 300, "payBackTtlSec negative falls back to 300, actual " + rNeg.payBackTtlSec);
+
         System.out.println("ALL PASS (" + pass + " checks)");
     }
 }

@@ -35,6 +35,18 @@ public final class AlipayTest {
         check(!Engine.isAlipayCashierUri(null), "null");
         check(!Engine.isAlipayCashierUri(""), "empty");
 
+        // 支付宝 App 支付 SDK 入口页：没有 data 链接，只能认页面（高德 / 京东实测）
+        check(Engine.isAlipayPayActivity("com.alipay.android.app.TransProcessPayActivity"), "app pay trans");
+        check(Engine.isAlipayPayActivity("com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity"), "app pay flybird");
+        check(Engine.isAlipayPayFollowActivity("com.alipay.android.msp.ui.views.MspContainerActivity"), "app pay msp follow");
+        // 普通页面不能被当成支付页；MSP 容器也只认作「后续页」，单独不构成放行
+        check(!Engine.isAlipayPayActivity("com.alipay.android.msp.ui.views.MspContainerActivity"), "msp is not pay entry");
+        check(!Engine.isAlipayPayActivity("com.eg.android.AlipayGphone.AlipayLogin"), "login not pay");
+        check(!Engine.isAlipayPayActivity("com.alipay.mobile.quinox.LauncherActivity"), "launcher not pay");
+        check(!Engine.isAlipayPayActivity(null), "pay act null");
+        check(!Engine.isAlipayPayActivity(""), "pay act empty");
+        check(!Engine.isAlipayPayFollowActivity("com.alipay.android.app.TransProcessPayActivity"), "trans not follows");
+
         System.out.println("ALL PASS (" + pass + " checks)");
     }
 }

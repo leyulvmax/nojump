@@ -28,9 +28,12 @@ public final class Router {
             // NO_ANIMATION | EXCLUDE_FROM_RECENTS：不要系统那套 App 切换转场
             //（转场跑完窗口才真正亮，正是「弹得慢」的来源），弹层的进出场由 ConfirmActivity 自己画。
             intent.addFlags(8454144);
-            // 只用 NEW_TASK。之前还带了 MULTIPLE_TASK，于是每次都要新建一个任务、
-            // 再把整个任务提到前台 —— 多一层任务切换和转场开销。
+            // NEW_TASK | MULTIPLE_TASK：每次询问都独占一个任务实例。
+            // 少了 MULTIPLE_TASK 时，上一个确认框还在屏幕上，第二次询问会被系统当成
+            // 「递送到栈顶」直接吞掉（记录里有 ask、屏幕上一个框都没有）—— 支付宝 App 支付
+            // SDK 一次付款会先起 TransProcessPayActivity 再起 MSP 容器，第二跳就是这样丢的。
             intent.addFlags(268435456);
+            intent.addFlags(134217728);
             return intent;
         } catch (Throwable unused) {
             return null;

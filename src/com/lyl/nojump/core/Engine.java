@@ -59,18 +59,47 @@ public final class Engine {
         return iEnd >= strData.length() || strData.charAt(iEnd) == '&' || strData.charAt(iEnd) == '#' || strData.charAt(iEnd) == '/';
     }
 
+    /**
+     * 支付宝 App 支付 SDK 的入口页：外部 App 直接拉起它进收银台，Intent 里没有 data 链接
+     * （实测高德 / 京东付款：caller -> com.eg.android.AlipayGphone，act 就是这一页）。
+     */
+    private static final String ALI_PAY_TRANS = "com.alipay.android.app.TransProcessPayActivity";
+    /** 支付宝收银台窗口（App 支付实际展示付款页的那一页，高德也是直接起它） */
+    private static final String ALI_PAY_FLYBIRD = "com.alipay.android.app.flybird.ui.window.FlyBirdWindowActivity";
+    /**
+     * 支付宝 MSP 容器：一次 App 支付里紧跟在 TransProcess 后面（0.8~3 秒），但它本身是
+     * 通用 H5 容器 —— 外部 App 也能用它打开支付宝里的任意页面，所以不能单凭类名放行，
+     * 只在同一对「发起方 → 支付宝」已经进入支付流程后的短窗口里认。
+     */
+    private static final String ALI_PAY_MSP = "com.alipay.android.msp.ui.views.MspContainerActivity";
+    /** 支付流程后续页的窗口：SDK 从点付款到收银台落地实测 1~10 秒，留足余量 */
+    private static final long PAY_FOLLOW_MS = 60000L;
+
+    /** 纯字符串判据：这个页面本身是不是支付宝收银台流程的一部分（不是广告落地页） */
+    static boolean isAlipayPayActivity(String strAct) {
+        return ALI_PAY_TRANS.equals(strAct) || ALI_PAY_FLYBIRD.equals(strAct);
+    }
+
+    /** MSP 容器：只有同一次支付刚放行过才认 */
+    static boolean isAlipayPayFollowActivity(String strAct) {
+        return ALI_PAY_MSP.equals(strAct);
+    }
+
     private static Decision checkPayment(Rules rules, Intent intent, String str, String str2, String str3) {
         long jCurrentTimeMillis = System.currentTimeMillis();
         if (rules.aliPkg != null && rules.aliPkg.equals(str2)) {
-            if (isAlipayCashier(intent)) {
+            String strAct = activityOfResolved(intent);
+            if (isAlipayCashier(intent) || isAlipayPayActivity(strAct)
+                    || (isAlipayPayFollowActivity(strAct) && isPayFollow(str, str2, jCurrentTimeMillis))) {
                 rememberPay(str, str2, jCurrentTimeMillis);
                 return Decision.allow("pay:alipay", str2, str3);
             }
-            // 不是收银台：把具体链接记一行，下次再有人反馈「点广告直接进支付宝」，
-            // 能直接看出广告用的是哪个 appId，不用猜。
+            // 不是收银台：把具体链接与页面记一行，下次再有人反馈「点广告直接进支付宝」，
+            // 能直接看出广告用的是哪个 appId / 哪一页，不用猜。
             String strData = intent == null ? null : intent.getDataString();
-            if (Diag.first("alipay-ad:" + strData)) {
-                Diag.log("alipay not cashier: caller=" + str + " data=" + strData);
+            String strLogKey = "alipay-ad:" + strData + "@" + strAct;
+            if (Diag.first(strLogKey)) {
+                Diag.log("alipay not cashier: caller=" + str + " act=" + strAct + " data=" + strData);
             }
         }
         if (rules.wxPkg != null && rules.wxPkg.equals(str2) && intent.getIntExtra("_wxapi_command_type", -1) == rules.wxPayCmd) {
@@ -82,6 +111,30 @@ public final class Engine {
             return null;
         }
         return Decision.allow("pay:back", str2, str3);
+    }
+
+    /** 同一对 caller → 支付宝 刚按支付放行过：短窗内同链路的后续页属于这一次付款 */
+    private static boolean isPayFollow(String str, String str2, long j) {
+        try {
+            Long l = PAY_JUMPS.get(str + "|" + str2);
+            return l != null && j - l.longValue() <= PAY_FOLLOW_MS;
+        } catch (Throwable unused) {
+            return false;
+        }
+    }
+
+    /**
+     * 用户手写的允许规则放行了支付页（页面级 / 包级）时也要记下支付会话：
+     * 否则后面的 MSP 容器拿不到「刚付过款」的上下文，又会弹一次确认框。
+     */
+    private static void rememberPayIfPayActivity(Rules rules, String str, String str2, String strAct) {
+        if (rules == null || str == null || str2 == null) {
+            return;
+        }
+        if (rules.aliPkg != null && rules.aliPkg.equals(str2)
+                && (isAlipayPayActivity(strAct) || isAlipayPayFollowActivity(strAct))) {
+            rememberPay(str, str2, System.currentTimeMillis());
+        }
     }
 
     public static Decision decide(Intent intent, int i, String str, int i2) {
@@ -485,6 +538,9 @@ public final class Engine {
             if (Diag.first("act:" + strAct)) {
                 Diag.log("act rule: " + strAct + " -> " + strActRule);
             }
+            if ("rule:allow".equals(strActRule)) {
+                rememberPayIfPayActivity(rules, str, packageName, strAct);
+            }
             Decision decisionAct = "rule:allow".equals(strActRule)
                     ? Decision.allow("act-allow", packageName, strActHost, strAct)
                     : Decision.block("act-block", packageName, strActHost, strAct);
@@ -508,6 +564,7 @@ public final class Engine {
                     + " host=" + strHostOf + " n=" + rules.rules.size() + " hit=" + strFindRule);
         }
         if ("rule:allow".equals(strFindRule)) {
+            rememberPayIfPayActivity(rules, str, packageName, strAct);
             return Decision.allow("rule-allow", packageName, strHostOf);
         }
         if ("rule:block".equals(strFindRule)) {
