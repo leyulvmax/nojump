@@ -1036,10 +1036,17 @@ public final class StarterHook {
             }
             return false;
         }
-        // 分身/工作资料里的应用：跨用户查包名不可靠，照旧放行，但记录要写「放行」而不是「询问」。
-        if (Req.userId(objRequest) != 0) {
+        // 分身（小米 XSpace，userId=999）：确认页在我们自己的应用里、只装在主用户 0，
+        // 按 999 解析不到 com.lyl.nojump/.ui.ConfirmActivity，原样改道只会
+        // START_CLASS_NOT_FOUND —— 这是以前这里把非主用户一律 other-user 放行的原因。
+        // 但双开应用一样要能拦/能问：快照照旧按 999 拍下（用户允许后重放靠它把目标解析回
+        // 该去的空间），快照拍完后把「这一次改道」的 userId 临时切到 0，让确认页在主用户拉起。
+        // 其它非主用户（企业资料 / 访客 / 手机分身 user 10 等）XSpace 不接管，照旧放行。
+        int iRequestUser = Req.userId(objRequest);
+        boolean zXSpace = iRequestUser == 999;
+        if (iRequestUser != 0 && !zXSpace) {
             Diag.log("user-profile 放行 " + strCallingPackage + " -> " + decisionDecide.targetPkg
-                    + " userId=" + Req.userId(objRequest));
+                    + " userId=" + iRequestUser);
             emitFiltered(dg, strCallingPackage, iCallingUidOrBinder, decisionDecide.targetPkg,
                     strActLog, iFlagsLog, "other-user");
             if (logWanted) {
@@ -1074,6 +1081,20 @@ public final class StarterHook {
                         decisionDecide.targetPkg, strActLog, strDataLog, strExtrasLog, iFlagsLog, "allow", "snapshot-fail");
             }
             return false;
+        }
+        if (zXSpace) {
+            if (!Req.setUserId(objRequest, 0)) {
+                // userId 字段写不动（个别 ROM 可能 final）：退回原来的放行，别把跳转弄丢
+                Diag.log("分身改道失败：userId 不可写，照旧放行 " + strCallingPackage + " -> " + decisionDecide.targetPkg);
+                emitFiltered(dg, strCallingPackage, iCallingUidOrBinder, decisionDecide.targetPkg,
+                        strActLog, iFlagsLog, "other-user");
+                if (logWanted) {
+                    LogSink.record(System.currentTimeMillis(), strCallingPackage, iCallingUidOrBinder,
+                            decisionDecide.targetPkg, strActLog, strDataLog, strExtrasLog, iFlagsLog, "allow", "other-user");
+                }
+                return false;
+            }
+            Diag.log("分身改道 userId 999 -> 0 caller=" + strCallingPackage + " -> " + decisionDecide.targetPkg);
         }
         // 拦截这一刻的调用方身份，连同快照一起存下来。
         // 重放时才去读快照里的 uid 是不可靠的：Request 的 uid 字段在有些 ROM 上是 final，

@@ -13,9 +13,10 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 包信息缓存。
  *
- * 原版反射 IPackageManager 是为了支持多用户；但 StarterHook 对 userId != 0
- * 的跳转直接放行（fragile-context），实际只会查主用户，所以这里用
- * system_server 的 PackageManager 就够了，省掉一层反射。
+ * 原版反射 IPackageManager 是为了支持多用户；现在仍统一用 system_server 的 PackageManager
+ * 查主用户（user 0）的包表：分身（XSpace，userId=999）里的应用包名/组件与主用户一致，
+ * 规则和判定都按包名/组件匹配，不需要按用户分别查；其它非主用户（企业资料等）在
+ * StarterHook 里按 other-user 放行。
  */
 public final class PkgCache {
 

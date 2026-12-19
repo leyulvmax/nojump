@@ -34,6 +34,7 @@ public final class ReqCopyTest {
         String resultWho = "who";
         int requestCode = 7;
         int launchFlags = 0x10000000;
+        int userId = 999;
         Object activityOptions = "OPTIONS";
         Object backgroundStartPrivileges = "PRIVS";
         boolean ignoreTargetSecurity = true;
@@ -81,6 +82,7 @@ public final class ReqCopyTest {
         eqInt(dst.realCallingUid, 1000, "父类字段被还原");
         eq(dst.callingFeatureId, null, "null 字段也被还原");
         eqInt(dst.finalField, 42, "final 字段被跳过且不破坏对象");
+        eqInt(dst.userId, 999, "userId 被还原（分身用户 999）");
         eqInt(Request.STATIC_SHOULD_NOT_COPY, 0, "静态字段不被写入");
 
         // 快照拿到的必须是一个独立对象，不能是原对象本身
@@ -94,6 +96,20 @@ public final class ReqCopyTest {
         Request noIntent = new Request();
         noIntent.intent = null;
         eq(Req.copyRequest(noIntent), null, "没有 Intent 时快照返回 null（不冒险）");
+
+        // 分身（XSpace user 999）改道确认页：快照先拍（里面仍是 999），再把当前请求的
+        // userId 临时切到 0 让确认页能在主用户解析到；重放时整体写回，userId 必须还是 999。
+        Request dual = new Request();
+        dual.intent = new Intent();
+        dual.userId = 999;
+        Object dualSnap = Req.copyRequest(dual);
+        check(Req.setUserId(dual, 0), "分身改道：setUserId 写成功");
+        eqInt(Req.userId(dual), 0, "分身改道：当前请求 userId 切到 0");
+        Request dualDst = dst2();
+        dualDst.userId = 0;
+        check(Req.copyInto(dualSnap, dualDst), "分身快照可写回");
+        eqInt(dualDst.userId, 999, "重放后 userId 还原成 999（XSpace 才能按原样解析目标）");
+        check(!Req.setUserId(null, 0), "setUserId(null) 返回 false，不抛异常");
 
         System.out.println("通过 " + pass + " 项，失败 " + fail + " 项");
         if (fail > 0) {

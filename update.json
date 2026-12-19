@@ -1,7 +1,7 @@
 {
-  "versionCode": 20304,
-  "versionName": "2.3.4",
+  "versionCode": 20305,
+  "versionName": "2.3.5",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v2.3.4/nojump-2.3.4.apk",
-  "note": "修酷安广告「先问微信、取消后直接跳 Via 浏览器」：隐式 VIEW 链接的 resolveActivity 在有默认浏览器的机型上仍返回系统选择器（intentresolver），以前被当作 chooser 直接放行，记录里只有 chooser、屏幕上没有确认框，系统随后按默认浏览器直接打开。现在落到选择器的隐式 VIEW 按候选处理：多候选弹「浏览器」确认，单候选按真实目标询问。含 2.3.3 的横屏对话框收窄、入场动画时机、改道确认页 -92 补发，以及 2.3.1 的支付/微信小程序修复。"
+  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v2.3.5/nojump-2.3.5.apk",
+  "note": "修 HyperOS 双开应用（小米 XSpace，userId=999）跳转不询问：以前非主用户的询问一律按 other-user 放行，双开应用点记录里的「以后询问」无效、只能写禁止规则。现在双开的询问会把这一次改道临时切到主用户拉起确认页，允许后重放再还原回分身用户（目标由 XSpace 照原样解析）；其它非主用户（企业资料等）仍照旧放行。含 2.3.4 的隐式 VIEW/浏览器修复。"
 }

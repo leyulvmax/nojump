@@ -759,4 +759,23 @@ public final class Req {
     public static int userId(Object obj) {
         return intOf(fUserId, obj, 0);
     }
+
+    /**
+     * 改「这一次启动」落到哪个用户。返回是否写成功（个别 ROM 上字段可能是 final）。
+     *
+     * 只用于分身（小米 XSpace，userId=999）改道确认页：确认页在我们自己的应用里、只装在
+     * 主用户 0，按 999 解析不到；快照已在改之前拍下（里面仍是 999），重放时 write-back 回 999。
+     */
+    public static boolean setUserId(Object obj, int i) {
+        try {
+            Field field = fUserId;
+            if (field == null || obj == null) {
+                return false;
+            }
+            field.setInt(obj, i);
+            return true;
+        } catch (Throwable unused) {
+            return false;
+        }
+    }
 }

@@ -129,8 +129,8 @@ public final class Chooser {
      * 不进 key 的两项，理由写在后面：
      * - launch flags：查询用的是 {@code queryIntentActivities(intent, 0)}，第二个参数是
      *   PackageManager 的 MATCH_* 标志位，和 Intent 上的启动 flag 不是一回事；
-     * - userId：查询固定用 system_server 的 Context（用户 0），结果不随调用者用户变化，
-     *   而跨用户的请求在 StarterHook 里已经按「其他用户」提前放行，不会走到这里。
+     * - userId：查询固定用 system_server 的 Context（用户 0），结果不随调用者用户变化；
+     *   分身（XSpace user 999）里的应用与主用户同包名/组件，照常参与判定。
      */
     private static String cacheKey(Intent intent) {
         StringBuilder sb = new StringBuilder(128);
