@@ -42,6 +42,8 @@ public final class K {
     /** sync 时带上 App 侧镜像的规则 JSON，系统侧据此补齐缺失的规则 */
     public static final String EXTRA_RULES = "aj.rules";
     public static final String EXTRA_TARGET_LABEL = "aj.target_label";
+    /** 多候选时用来展示图标/真实应用名的包（系统默认浏览器），只显示不参与规则 */
+    public static final String EXTRA_TARGET_DISPLAY_PKG = "aj.target_display_pkg";
     public static final String EXTRA_TARGET_PKG = "aj.target_pkg";
     /** 系统侧发出确认框的时刻（elapsedRealtime），用来量「点了多久才弹出来」 */
     public static final String EXTRA_T0 = "aj.t0";

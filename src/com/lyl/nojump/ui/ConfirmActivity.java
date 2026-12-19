@@ -76,6 +76,9 @@ public class ConfirmActivity extends Activity {
     private String targetPkg = "";
     /** 目标不唯一时的称呼（例如「浏览器」）：多候选跳转没有确定的包名可显示 */
     private String targetLabel = "";
+    /** 只用于显示图标/名称的实际目标包：多候选（选择器）时取系统默认浏览器，不参与记规则 */
+    private String targetShowPkg = "";
+    private String uriForScheme = "";
     private String host = "";
     private String act = "";
     private int mode = 1;
@@ -270,7 +273,7 @@ public class ConfirmActivity extends Activity {
         String strNote = this.oneShot ? "增强模式：微信里每次打开小程序都会问，不存成规则。"
                 : ruleable ? "当前选择仅对本次生效，不会保存规则。"
                 : (this.targetPkg == null || this.targetPkg.length() == 0
-                        ? "打开方式由系统选择器决定，这一次不记规则。"
+                        ? "由系统决定用哪个应用打开，这一次不记规则。"
                         : "来源包名未知，这一次不记规则。");
         this.noteText = UiKit.text(this, strNote, 11.5f, UiKit.INK3, false);
         LinearLayout.LayoutParams lpNoteText = new LinearLayout.LayoutParams(0, -2, 1.0f);
@@ -390,7 +393,10 @@ public class ConfirmActivity extends Activity {
         int iMaxWidth = Math.max(UiKit.dp(this, 140.0f), iSheetWidth - UiKit.dp(this, 72.0f));
         LinearLayout linearLayoutChips = UiKit.column(this);
         linearLayoutChips.setGravity(Gravity.CENTER_HORIZONTAL);
-        if (this.act != null && this.act.length() > 0) {
+        // 多候选（选择器）时 decision.act 是系统的 ResolverActivity —— 既不体现真正要打开
+        // 哪个应用，又写得像技术参数；卡片已经显示默认浏览器图标/名称，这一行只在有具体
+        // 目标页面时才有意义。
+        if (this.act != null && this.act.length() > 0 && !isResolverAct()) {
             linearLayoutChips.addView(chip("目标 Activity: " + Rules.actClassName(this.act), iMaxWidth));
         }
         if (this.host != null && this.host.length() > 0 && !"*".equals(this.host)) {
@@ -769,14 +775,61 @@ public class ConfirmActivity extends Activity {
         }
     }
 
+    /**
+     * 多候选（chooser-view）时目标包名为空：系统侧已经把「默认浏览器」（ROLE_BROWSER
+     * 持有者）通过 EXTRA_TARGET_DISPLAY_PKG 带过来了，这里拿它显示图标和真实应用名
+     * （如 Via）。否则卡片上是一个空白方块 + 泛称「浏览器」，和实际打开的应用对不上。
+     * 只用于显示，targetPkg 仍为空，所以「保存为规则」不出现、也不会把默认浏览器硬记成规则目标。
+     */
+    private void resolveTargetDisplay() {
+        if (this.targetPkg != null && this.targetPkg.length() > 0) {
+            this.targetShowPkg = this.targetPkg;
+            return;
+        }
+        try {
+            if (this.targetShowPkg != null && this.targetShowPkg.length() > 0) {
+                String lbl = label(this.targetShowPkg);
+                if (lbl != null && lbl.length() > 0 && !lbl.equals(this.targetShowPkg)) {
+                    this.targetLabel = lbl;
+                }
+            }
+        } catch (Throwable unused) {
+        }
+    }
+
+    /** decision.act 是不是系统选择器（多候选时由框架填进来的 ResolverActivity / ChooserActivity） */
+    private boolean isResolverAct() {
+        try {
+            if (this.targetPkg != null && this.targetPkg.length() > 0) {
+                return false;
+            }
+            String act = this.act == null ? "" : this.act;
+            return act.endsWith("ResolverActivity") || act.endsWith("ChooserActivity")
+                    || act.contains("intentresolver");
+        } catch (Throwable unused) {
+            return false;
+        }
+    }
+
     private void loadIcons() {
         final String strCaller = this.callerPkg;
-        final String strTarget = this.targetPkg;
+        final String strTarget = this.targetShowPkg != null && this.targetShowPkg.length() > 0
+                ? this.targetShowPkg : this.targetPkg;
+        final boolean zGeneric = strTarget == null || strTarget.length() == 0;
         Thread thread = new Thread(new Runnable() {
             @Override
             public void run() {
                 final Drawable drawableCaller = iconOf(strCaller);
-                final Drawable drawableTarget = iconOf(strTarget);
+                Drawable targetIcon = iconOf(strTarget);
+                if (targetIcon == null && zGeneric) {
+                    // 多候选又没有默认应用可显示（例如没有浏览器角色持有者）：
+                    // 给通用应用图标占位，别在卡片上留一个空白方块。
+                    try {
+                        targetIcon = getPackageManager().getDefaultActivityIcon();
+                    } catch (Throwable unused) {
+                    }
+                }
+                final Drawable drawableTarget = targetIcon;
                 if (drawableCaller == null && drawableTarget == null) {
                     return;
                 }
@@ -1101,7 +1154,10 @@ public class ConfirmActivity extends Activity {
             this.mode = intent.getIntExtra(K.EXTRA_MODE, 1);
             this.oneShot = intent.getBooleanExtra(K.EXTRA_ONESHOT, false);
             this.reason = safe(intent.getStringExtra(K.EXTRA_REASON));
+            this.uriForScheme = safe(intent.getStringExtra(K.EXTRA_URI));
+            this.targetShowPkg = safe(intent.getStringExtra(K.EXTRA_TARGET_DISPLAY_PKG));
             long j = intent.getLongExtra(K.EXTRA_T0, 0L);
+            resolveTargetDisplay();
             UiKit.init(this);
             WindowManager.LayoutParams attributes = getWindow().getAttributes();
             // 遮罩由 scrim 自己淡入，窗口不要自己压黑

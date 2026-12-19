@@ -1175,6 +1175,20 @@ public final class StarterHook {
         // 给弹层一个人话称呼，别让它写成「想要打开 ""」。
         if (decisionDecide.targetPkg == null) {
             intentBuildConfirm.putExtra(K.EXTRA_TARGET_LABEL, Chooser.labelFor(intent));
+            // 多候选（选择器）：把系统默认浏览器带给确认框，卡片上显示它的图标和真实名字
+            // （如 Via），而不是空白方块 + 泛称「浏览器」。只用于显示，规则目标仍为空。
+            String prefBrowser = null;
+            try {
+                String lbl = Chooser.labelFor(intent);
+                if ("浏览器".equals(lbl)) {
+                    prefBrowser = Chooser.defaultBrowserPkg();
+                }
+            } catch (Throwable unused) {
+            }
+            if (prefBrowser != null && !prefBrowser.isEmpty()) {
+                intentBuildConfirm.putExtra(K.EXTRA_TARGET_DISPLAY_PKG, prefBrowser);
+                Diag.once("chooser-view display=" + prefBrowser);
+            }
         }
         Req.shapeConfirm(objRequest);
         if (Req.setIntent(objRequest, intentBuildConfirm)) {

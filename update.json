@@ -3,5 +3,5 @@
   "versionName": "2.3.6",
   "url": "https://github.com/leyulvmax/nojump/releases",
   "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v2.3.6/nojump-2.3.6.apk",
-  "note": "修「跳转已失效，请重新操作一次」：X 等应用点击外链时 Intent 带 FLAG_ACTIVITY_REQUIRE_NON_BROWSER|FLAG_ACTIVITY_REQUIRE_DEFAULT(0x600)，系统只允许非浏览器/默认应用匹配，本机只有浏览器能接 https 时解析为空（START_INTENT_NOT_RESOLVED -91）。用户在确认框点「确定放行」后重放仍带这两个限制标志，必然失败并弹出「跳转已失效」。现在重放会去掉这两个限制标志，放行后按系统解析打开浏览器/选择器；若仍解析不到，弹「没有可打开的应用」而不再误报失效。另修：重放失败时诊断现在会记下负的 START 返回码（以前只记 >=4）。"
+  "note": "修「跳转已失效，请重新操作一次」：X 等应用点击外链时 Intent 带 FLAG_ACTIVITY_REQUIRE_NON_BROWSER|FLAG_ACTIVITY_REQUIRE_DEFAULT(0x600)，系统只允许非浏览器/默认应用匹配，本机只有浏览器能接 https 时解析为空（START_INTENT_NOT_RESOLVED -91）。用户在确认框点「确定放行」后重放仍带这两个限制标志，必然失败并弹出「跳转已失效」。现在重放会去掉这两个限制标志，放行后按系统解析打开浏览器/选择器；若仍解析不到，弹「没有可打开的应用」而不再误报失效。另修：重放失败时诊断现在会记下负的 START 返回码（以前只记 >=4）。 另修多候选确认框：卡片上不再空白图标 + 泛称「浏览器」，改显示系统默认浏览器（如 Via）的图标与真实名称，并隐藏「目标 Activity: ResolverActivity」一行。"
 }

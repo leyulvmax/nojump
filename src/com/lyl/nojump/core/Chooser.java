@@ -1,7 +1,9 @@
 package com.lyl.nojump.core;
 
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
+import android.os.Binder;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import java.util.HashSet;
@@ -270,6 +272,45 @@ public final class Chooser {
         } catch (Throwable unused) {
         }
         return "其他应用";
+    }
+
+    /**
+     * 系统默认浏览器（RoleManager ROLE_BROWSER 的持有者）。
+     *
+     * 多候选的 VIEW 询问要显示「实际会打开的应用」的图标和名字：没有默认包名可显示时，
+     * 卡片只能画空白方块 + 泛称「浏览器」，而系统随后会按默认浏览器（如 Via）直接打开。
+     *
+     * 只在 system_server 侧（StarterHook）调用：App 进程调 RoleManager.getRoleHolders 会被
+     * RoleService 以权限不足拒绝；在这里带系统上下文 + 清掉调用身份去查。
+     */
+    public static String defaultBrowserPkg() {
+        try {
+            if (!PkgCache.isReady() && !PkgCache.ensureInit()) {
+                return null;
+            }
+            Context ctx = PkgCache.context();
+            if (ctx == null) {
+                return null;
+            }
+            Object rm = ctx.getSystemService(Context.ROLE_SERVICE);
+            if (rm == null) {
+                return null;
+            }
+            long tok = Binder.clearCallingIdentity();
+            try {
+                java.lang.reflect.Method m = rm.getClass().getMethod("getRoleHolders", String.class);
+                Object o = m.invoke(rm, "android.app.role.BROWSER");
+                if (o instanceof java.util.List && !((java.util.List<?>) o).isEmpty()) {
+                    Object p = ((java.util.List<?>) o).get(0);
+                    return p instanceof String ? (String) p : null;
+                }
+            } finally {
+                Binder.restoreCallingIdentity(tok);
+            }
+        } catch (Throwable th) {
+            Diag.once("defaultBrowserPkg err: " + th);
+        }
+        return null;
     }
 
     /** 这一跳是不是选择器 / 是走 createChooser 发出来的 */
