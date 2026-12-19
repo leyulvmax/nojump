@@ -133,6 +133,11 @@ public class ConfirmActivity extends Activity {
 
     // ───────────────────────────── 布局 ─────────────────────────────
 
+    /** 横屏对话框宽度：以前上限 680dp，在 6.9 英寸横屏（约 869dp）上占到 78%，像横幅不像弹窗 */
+    private int landSheetWidth() {
+        return Math.min(UiKit.screenWidth(this) - UiKit.dp(this, 48.0f), UiKit.dp(this, 540.0f));
+    }
+
     private View build() {
         this.land = UiKit.isLandscape(this);
         FrameLayout root = new FrameLayout(this);
@@ -153,9 +158,7 @@ public class ConfirmActivity extends Activity {
         // 竖屏是贴底的底部弹层；横屏改成一张居中的对话框。
         // 屏幕本来就横过来、上下只有 360dp，再贴着底边只剩一条窄横幅，
         // 上面一大片空遮罩，看着最别扭 —— 居中反而更像一个正常的弹窗。
-        int sheetWidth = this.land
-                ? Math.min(UiKit.screenWidth(this) - UiKit.dp(this, 32.0f), UiKit.dp(this, 680.0f))
-                : -1;
+        int sheetWidth = this.land ? landSheetWidth() : -1;
         int sheetGravity = this.land ? Gravity.CENTER : Gravity.BOTTOM;
 
         LinearLayout linearLayoutColumn = UiKit.column(this);
@@ -291,7 +294,7 @@ public class ConfirmActivity extends Activity {
         lpButtons.rightMargin = UiKit.dp(this, 16.0f);
         linearLayoutColumn.addView(linearLayoutButtons, lpButtons);
         TextView textViewCancel = UiKit.button(this, "取消", false);
-        // 横屏卡片有 680dp 宽，两个按钮各拉一半会空得厉害，改成固定宽居中
+        // 横屏对话框两个按钮各拉一半会空得厉害，改成固定宽居中
         LinearLayout.LayoutParams lpCancel = this.land
                 ? new LinearLayout.LayoutParams(UiKit.dp(this, 150.0f), -2)
                 : new LinearLayout.LayoutParams(0, -2, 1.0f);
@@ -383,9 +386,7 @@ public class ConfirmActivity extends Activity {
         linearLayoutCard.addView(linearLayoutRow);
 
         // 目标页面 / 域名：判断「这个跳转靠不靠谱」最直接的信息，各占一行免得挤成省略号
-        int iSheetWidth = this.land
-                ? Math.min(UiKit.screenWidth(this) - UiKit.dp(this, 32.0f), UiKit.dp(this, 680.0f))
-                : UiKit.screenWidth(this);
+        int iSheetWidth = this.land ? landSheetWidth() : UiKit.screenWidth(this);
         int iMaxWidth = Math.max(UiKit.dp(this, 140.0f), iSheetWidth - UiKit.dp(this, 72.0f));
         LinearLayout linearLayoutChips = UiKit.column(this);
         linearLayoutChips.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -811,14 +812,14 @@ public class ConfirmActivity extends Activity {
             return;
         }
         if (this.land) {
-            // 居中对话框：从 96% 放大到 100% 并淡入，比"从屏幕底下滑上来"自然
+            // 居中对话框：从 90% 放大到 100% 并淡入，比"从屏幕底下滑上来"自然
             this.sheet.setTranslationY(0.0f);
             this.sheet.setAlpha(0.0f);
-            this.sheet.setScaleX(0.96f);
-            this.sheet.setScaleY(0.96f);
+            this.sheet.setScaleX(0.90f);
+            this.sheet.setScaleY(0.90f);
             this.sheet.animate().alpha(1.0f).scaleX(1.0f).scaleY(1.0f)
-                    .setDuration(190L).setInterpolator(EASE_IN).start();
-            this.scrim.animate().alpha(1.0f).setDuration(150L).start();
+                    .setDuration(220L).setInterpolator(EASE_OUT).start();
+            this.scrim.animate().alpha(1.0f).setDuration(180L).start();
             return;
         }
         int iHeight = this.sheet.getHeight();
@@ -843,7 +844,7 @@ public class ConfirmActivity extends Activity {
         }
         this.leaving = true;
         if (this.land) {
-            this.sheet.animate().alpha(0.0f).scaleX(0.97f).scaleY(0.97f)
+            this.sheet.animate().alpha(0.0f).scaleX(0.92f).scaleY(0.92f)
                     .setDuration(OUT_MS - 40).setInterpolator(EASE_OUT)
                     .withEndAction(new Runnable() {
                         @Override
@@ -1144,10 +1145,15 @@ public class ConfirmActivity extends Activity {
             if (j > 0) {
                 Log.i(K.TAG, "确认框已创建：系统发起后 " + (SystemClock.elapsedRealtime() - j) + "ms");
             }
-            this.sheet.post(new Runnable() {
+            this.sheet.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
                 @Override
-                public void run() {
+                public boolean onPreDraw() {
+                    try {
+                        ConfirmActivity.this.sheet.getViewTreeObserver().removeOnPreDrawListener(this);
+                    } catch (Throwable unused) {
+                    }
                     playIn();
+                    return true;
                 }
             });
             loadIcons();
