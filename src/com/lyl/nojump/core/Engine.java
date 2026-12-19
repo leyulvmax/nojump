@@ -289,6 +289,21 @@ public final class Engine {
         String packageName = component != null ? component.getPackageName() : intent.getPackage();
         if (packageName == null) {
             packageName = PkgCache.resolve(intent, i2);
+            // 隐式 VIEW 被解析到系统选择器（intentresolver）时**不能**当成「用户在挑一个」直接放行：
+            // Android 16 + 小米上，即使有默认/角色浏览器、系统真正启动时根本不显示选择器，
+            // resolveActivity() 仍会返回 ResolverActivity（MIUI 的 ActivityStarterImpl 随后用
+            // AppContinuityRouterStub.updateIntentAvoidShowResolverActivity 改写成具体应用）。
+            // 实测记录：酷安广告先问微信、取消后再发隐式 VIEW
+            // https://offsiteact.meituan.com/... ——这里变成 target=com.android.intentresolver
+            // reason=chooser 放行，logcat 里紧接着直接 START 了 mark.via.gp/mark.via.Shell，
+            // 一个确认框都没有，记录里也查不到浏览器那一跳。
+            // 退回候选判断：单候选按真实目标走规则/询问，多候选弹「浏览器」确认。
+            if (Chooser.isResolverPkg(packageName) && Chooser.isViewIntent(intent)) {
+                if (Diag.first("view-resolver:" + str + ">" + hostOf(intent))) {
+                    Diag.log("view 落到选择器，按候选处理: caller=" + str + " -> " + packageName);
+                }
+                packageName = null;
+            }
         }
         if (packageName == null) {
             // 解析不到唯一目标。最常见的原因是「两个以上应用都能接、又没有设默认」——

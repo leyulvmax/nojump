@@ -79,6 +79,7 @@ public final class EngineFlowTest {
         systemApp();
         logOnly();
         flowReuse();
+        viewResolver();
 
         System.out.println("ALL PASS (" + pass + " checks)");
     }
@@ -324,6 +325,50 @@ public final class EngineFlowTest {
         expect("过了重复窗口要重新问", jumpTo("com.b"), "com.a", new Rules(),
                 Decision.ASK, "cross-app");
         com.lyl.nojump.core.Flow.clearForTest();
+    }
+
+    /**
+     * 隐式 VIEW 被 resolveActivity 解析到系统选择器（intentresolver）时，不能当「选择器中转」放行。
+     *
+     * <p>实测（2026-12-19 17:42 酷安广告）：
+     * <pre>
+     *   17:42:15  coolapk → tencent.mm / WXCustomSchemeEntryActivity   ask appbrand-external（用户取消）
+     *   17:42:17  coolapk → com.android.intentresolver                 allow chooser  ← 这里直接放过
+     *   17:42:17  logcat: START u0 {act=VIEW dat=https://offsiteact.meituan.com/... cmp=mark.via.gp/mark.via.Shell}
+     * </pre>
+     * 系统真正启动时按默认浏览器直接开了 Via（没显示选择器），而记录里只有 reason=chooser。
+     * 现在落到选择器的隐式 VIEW 退回候选判断：多候选询问「浏览器」，单候选按真实目标询问。
+     */
+    private static void viewResolver() {
+        Rules rules = new Rules();
+
+        Intent multi = new Intent(Intent.ACTION_VIEW);
+        multi.setData(android.net.Uri.parse("https://offsiteact.meituan.com/promo"));
+        PkgCache.putResolveForTest(multi, "com.android.intentresolver",
+                "com.android.intentresolver.ResolverActivity");
+        com.lyl.nojump.core.Chooser.putCandidatesForTest(multi, "com.UCMobile", "mark.via.gp");
+        expect("VIEW 解析到选择器且多候选：必须询问", multi, "com.a", rules,
+                Decision.ASK, "chooser-view");
+
+        Intent single = new Intent(Intent.ACTION_VIEW);
+        single.setData(android.net.Uri.parse("https://www.coolapk.com/link?url=x"));
+        PkgCache.putResolveForTest(single, "com.android.intentresolver",
+                "com.android.intentresolver.ResolverActivity");
+        com.lyl.nojump.core.Chooser.putCandidatesForTest(single, "mark.via.gp");
+        RuleStore.setForTest(rules);
+        Decision one = Engine.decide(single, UID_CALLER, "com.a", 0);
+        check(one != null && one.action == Decision.ASK && "cross-app".equals(one.reason),
+                "VIEW 解析到选择器但仅一个候选：按真实目标询问，实际 "
+                        + (one == null ? "null" : one.action + ":" + one.reason));
+        check(one != null && "mark.via.gp".equals(one.targetPkg),
+                "单候选目标应是 mark.via.gp，实际 " + (one == null ? "null" : one.targetPkg));
+
+        // 显式 createChooser（ACTION_CHOOSER）不动：系统选择器本身是用户在挑
+        Intent chooser = new Intent(Intent.ACTION_CHOOSER);
+        chooser.setComponent(new android.content.ComponentName(
+                "com.android.intentresolver", "com.android.intentresolver.ChooserActivity"));
+        expect("显式 ACTION_CHOOSER 仍放行", chooser, "com.a", rules,
+                Decision.ALLOW, "chooser");
     }
 
     private static void sleep(long ms) {

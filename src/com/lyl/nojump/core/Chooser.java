@@ -85,6 +85,25 @@ public final class Chooser {
      */
     private static final java.util.concurrent.ConcurrentHashMap<String, Slot> CAND =
             new java.util.concurrent.ConcurrentHashMap<String, Slot>();
+    /** 单测钩子：JVM 里没有 PackageManager，按缓存键预置候选列表 */
+    private static final java.util.concurrent.ConcurrentHashMap<String, String[]> TEST_CAND =
+            new java.util.concurrent.ConcurrentHashMap<String, String[]>();
+
+    /** 单测用：预置这个 Intent 的候选应用（空数组表示无候选） */
+    public static void putCandidatesForTest(Intent intent, String... pkgs) {
+        if (intent == null || pkgs == null) {
+            return;
+        }
+        try {
+            TEST_CAND.put(cacheKey(intent), pkgs);
+        } catch (Throwable unused) {
+        }
+    }
+
+    /** 单测用：清掉预置的候选，别留给下一个用例 */
+    static void clearCandidatesForTest() {
+        TEST_CAND.clear();
+    }
     private static final String[] NONE = new String[0];
     private static final long CAND_TTL_MS = 60000L;
     private static final int CAND_MAX = 64;
@@ -150,6 +169,10 @@ public final class Chooser {
             key = cacheKey(intent);
         } catch (Throwable unused) {
             return null;
+        }
+        String[] preset = TEST_CAND.get(key);
+        if (preset != null) {
+            return preset.length == 0 ? null : preset;
         }
         long now = System.currentTimeMillis();
         Slot hit = CAND.get(key);

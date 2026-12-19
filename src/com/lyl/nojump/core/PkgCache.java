@@ -148,7 +148,19 @@ public final class PkgCache {
         APPS.clear();
         RESOLVES.clear();
         UID_PKGS.clear();
+        Chooser.clearCandidatesForTest();
         homePkgReset();
+    }
+
+    /** 单测用：预置这个 Intent 的解析结果（JVM 里没有 PackageManager） */
+    public static void putResolveForTest(Intent intent, String pkg, String act) {
+        if (intent == null) {
+            return;
+        }
+        try {
+            RESOLVES.put(resolveKey(intent), new ResolveEntry(pkg, act, System.currentTimeMillis()));
+        } catch (Throwable unused) {
+        }
     }
 
     private static void homePkgReset() {

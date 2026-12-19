@@ -8,6 +8,8 @@ package android.content;
  */
 public class Intent {
     public static final String ACTION_MAIN = "android.intent.action.MAIN";
+    public static final String ACTION_VIEW = "android.intent.action.VIEW";
+    public static final String ACTION_CHOOSER = "android.intent.action.CHOOSER";
     public static final String ACTION_SEND = "android.intent.action.SEND";
     public static final String ACTION_SEND_MULTIPLE = "android.intent.action.SEND_MULTIPLE";
     public static final String CATEGORY_HOME = "android.intent.category.HOME";
@@ -147,6 +149,11 @@ public class Intent {
 
     public java.util.Set<String> extraKeys() {
         return this.extras.keySet();
+    }
+
+    /** 判定链的 Chooser 缓存键要读 categories；桩里不支持设置，固定空集合 */
+    public java.util.Set<String> getCategories() {
+        return new java.util.HashSet<String>();
     }
 
     @Override

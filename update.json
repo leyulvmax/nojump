@@ -1,7 +1,7 @@
 {
-  "versionCode": 20303,
-  "versionName": "2.3.3",
+  "versionCode": 20304,
+  "versionName": "2.3.4",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v2.3.3/nojump-2.3.3.apk",
-  "note": "横屏下的确认框收窄成正常对话框（上限 680dp 太宽，改成 540dp 居中），并把入场动画改到第一帧真正绘制时才开始 —— 应用冷启动时以前动画在窗口显示前就跑完了，看起来像直接蹦出来。另外修「记录里显示询问、屏幕上没弹窗」的另一条路径：改道确认页会被原请求残留的 MIME 类型或解析偶发为空挡成 START_CLASS_NOT_FOUND(-92)（暗区突围 / 王者荣耀登录 QQ、bilibili 打开文件都会遇到），现在清掉残留类型，系统仍没发出去时从系统侧补发一次。2.3.1 的修复一并包含：支付宝 App 支付第二次询问被吞掉、支付免确认认出支付宝支付页、支付回程窗口 0 秒按 5 分钟处理、外部 App 唤起微信小程序能拦住。升级后需软重启一次生效，规则与设置不动。"
+  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v2.3.4/nojump-2.3.4.apk",
+  "note": "修酷安广告「先问微信、取消后直接跳 Via 浏览器」：隐式 VIEW 链接的 resolveActivity 在有默认浏览器的机型上仍返回系统选择器（intentresolver），以前被当作 chooser 直接放行，记录里只有 chooser、屏幕上没有确认框，系统随后按默认浏览器直接打开。现在落到选择器的隐式 VIEW 按候选处理：多候选弹「浏览器」确认，单候选按真实目标询问。含 2.3.3 的横屏对话框收窄、入场动画时机、改道确认页 -92 补发，以及 2.3.1 的支付/微信小程序修复。"
 }
