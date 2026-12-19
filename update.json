@@ -1,7 +1,7 @@
 {
-  "versionCode": 20301,
-  "versionName": "2.3.1",
+  "versionCode": 20302,
+  "versionName": "2.3.2",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v2.3.1/nojump-2.3.1.apk",
-  "note": "修高德 / 京东付款走支付宝时「记录里显示询问、屏幕上没有弹窗」和「支付应用免确认不生效」两个问题：一次付款会连续起两次支付宝页面，第二次询问被系统当成「送到栈顶」吞掉，现在每次询问独占一个任务实例；支付免确认认得支付宝 App 支付 SDK 的入口页和后续容器页，不用再手建两条放行规则。另外，老配置里残留的支付回程窗口 0 秒按默认 5 分钟处理；外部 App 唤起微信小程序现在也能拦住（认 weixin://dl/jumpWxa）。升级后软重启一次生效，规则与设置不动。"
+  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v2.3.2/nojump-2.3.2.apk",
+  "note": "修「记录里显示询问、屏幕上没弹窗」的另一条路径：改道确认页时会被原请求残留的 MIME 类型（resolvedType）或解析偶发为空挡成 START_CLASS_NOT_FOUND(-92)，暗区突围 / 王者荣耀登录 QQ、bilibili 打开文件等都会遇到；现在清掉残留类型，系统仍没把确认页发出去时从系统侧补发一次。2.3.1 的修复一并包含：支付宝 App 支付第二次询问被吞掉、支付免确认认出支付宝支付页、支付回程窗口 0 秒按 5 分钟处理、外部 App 唤起微信小程序能拦住。升级后需软重启一次生效，规则与设置不动。"
 }

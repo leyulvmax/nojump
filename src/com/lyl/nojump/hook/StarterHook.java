@@ -1,6 +1,7 @@
 package com.lyl.nojump.hook;
 
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Binder;
 import com.lyl.nojump.core.AppBrandWatch;
@@ -300,10 +301,15 @@ public final class StarterHook {
                     boolean zReplaying;
                     boolean zRedirecting;
                     String[] pendingFlow;
+                    Intent retryIntent = null;
                     try {
                         HookFrames.Frame frame = HookFrames.peek();
                         zReplaying = frame != null && frame.replaying;
                         zRedirecting = frame != null && frame.redirecting;
+                        // 系统没把确认页这一跳发出去时，用它从系统侧补发（见 zRedirecting 分支）
+                        if (frame != null && frame.retryIntent instanceof Intent) {
+                            retryIntent = (Intent) frame.retryIntent;
+                        }
                         // 读的同时清空本层，一次 execute 只能消费一次
                         pendingFlow = HookFrames.pending();
                     } finally {
@@ -363,7 +369,15 @@ public final class StarterHook {
                             Diag.log("确认页没起来: " + th.getClass().getSimpleName() + ": " + th.getMessage());
                             Fault.note(Fault.HOOK, "confirm-launch", th);
                         } else if (code != 0) {
-                            Diag.log("确认页没起来 START=" + code);
+                            // 0 成功；1 回给调用方；2 任务提到前台；3 送到栈顶（旧实例复用）算成立，
+                            // 2/3 只是历史诊断口径，不重试。0/1/2/3 以外才是系统真没发出去：
+                            // -92 = START_CLASS_NOT_FOUND（确认页解析没出来，历史上反复出现：
+                            // 原请求带 resolvedType / 解析偶发为空），102 = MIUI 内部 abort。
+                            Diag.log("确认页没起来 START=" + code
+                                    + (retryIntent != null ? "，从系统侧补发" : "，无重试 Intent"));
+                            if (retryIntent != null && code != 1 && code != 2 && code != 3) {
+                                retryConfirm(retryIntent, code);
+                            }
                         }
                     }
                 }
@@ -557,6 +571,36 @@ public final class StarterHook {
             Binder.restoreCallingIdentity(1000L << 32);
         } catch (Throwable th) {
             LogSink.error("StarterHook.asSystem", th);
+        }
+    }
+
+    /**
+     * 改道这一跳被系统挡下时，从系统侧把确认页补发一次。
+     *
+     * <p>实测（小米 25102RKBEC / Android 17）：暗区突围、王者荣耀、bilibili、快看等应用
+     * 的询问都会偶发 <code>START=-92</code>（START_CLASS_NOT_FOUND）—— 记录里写了 ask，
+     * 确认页一条 START 都没建出来。用「android / uid 1000」的 system context 直接
+     * startActivity，PM 按系统身份解析，不再受调用方可见性 / 原请求残留字段影响。
+     * 补发本身还会经过一次 ActivityStarter.execute，调用方是 android，会被判成
+     * sys-caller 直接放行，不会再弹第二次询问。
+     */
+    private static void retryConfirm(Intent intent, int code) {
+        try {
+            Class<?> cls = Class.forName("android.app.ActivityThread");
+            Object thread = cls.getMethod("currentActivityThread").invoke(null);
+            if (thread == null) {
+                Diag.log("确认页补发跳过：ActivityThread 为空");
+                return;
+            }
+            Context ctx = (Context) cls.getMethod("getSystemContext").invoke(thread);
+            if (ctx == null) {
+                Diag.log("确认页补发跳过：system context 为空");
+                return;
+            }
+            ctx.startActivity(new Intent(intent));
+            Diag.log("确认页补发已发出 (原 START=" + code + ")");
+        } catch (Throwable th) {
+            Diag.log("确认页补发失败: " + th.getClass().getSimpleName() + ": " + th.getMessage());
         }
     }
 
@@ -1102,6 +1146,10 @@ public final class StarterHook {
         }
         Req.shapeConfirm(objRequest);
         if (Req.setIntent(objRequest, intentBuildConfirm)) {
+            HookFrames.Frame frameRetry = HookFrames.peek();
+            if (frameRetry != null) {
+                frameRetry.retryIntent = intentBuildConfirm;
+            }
             // Android 16 起的 Intent 重定向加固：经由 PendingIntent 发出的启动，intent 上带着
             // 「创建者令牌」，请求里也记着 intentCreatorUid。我们把 intent 换成自己的确认页之后
             // 令牌和记录必然对不上，系统会在 executeRequest 里判成重定向、直接中止这次启动 ——

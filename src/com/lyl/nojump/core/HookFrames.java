@@ -31,6 +31,8 @@ public final class HookFrames {
         public String pendingCaller;
         public String pendingTarget;
         public boolean hasPending;
+        /** 本层改道用的确认页 Intent：系统没把这一跳发出去时，StarterHook 拿它从系统侧补发一次 */
+        public Object retryIntent;
 
         public void setPending(String str, String str2) {
             this.pendingCaller = str;

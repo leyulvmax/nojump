@@ -25,6 +25,7 @@ public final class Req {
     private static Field fRequest;
     private static Field fRequestCode;
     private static Field fResolveInfo;
+    private static Field fResolvedType;
     private static Field fResultTo;
     private static Field fResultWho;
     private static Field fUserId;
@@ -70,6 +71,7 @@ public final class Req {
             fActivityOptions = findField(type, "activityOptions", "mActivityOptions");
             fActivityInfo = findField(type, "activityInfo", "mActivityInfo");
             fResolveInfo = findField(type, "resolveInfo", "mResolveInfo");
+            fResolvedType = findField(type, "resolvedType", "mResolvedType");
             fLaunchFlags = findField(type, "launchFlags", "mLaunchFlags");
             fIntentCreatorUid = findField(type, "intentCreatorUid");
             fIntentCreatorPackage = findField(type, "intentCreatorPackage");
@@ -299,6 +301,11 @@ public final class Req {
         clearResultContext(obj);
         setNull(fActivityInfo, obj);
         setNull(fResolveInfo, obj);
+        // resolvedType 是原目标解析出来的 MIME 类型。系统重新解析时会拿它去和确认页的
+        // intent-filter 对比：原请求带着类型（文件打开、带 type 的分享等）而确认页没有
+        // filter 时，解析结果被滤掉，整次改道直接变成 START_CLASS_NOT_FOUND(-92)，
+        // 表现还是「记录里有询问、屏幕没弹框」。确认页是显式组件，不需要类型。
+        setNull(fResolvedType, obj);
         setLaunchFlags(obj, 0x18010000);
         // 确认框自己这一跳绝对不能带「清任务 / 并排启动」：这两条标志属于原始请求，
         // 由用户点允许后的重放带回目标应用。这里再显式清一遍，避免确认框把
