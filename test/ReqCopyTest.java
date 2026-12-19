@@ -111,6 +111,15 @@ public final class ReqCopyTest {
         eqInt(dualDst.userId, 999, "重放后 userId 还原成 999（XSpace 才能按原样解析目标）");
         check(!Req.setUserId(null, 0), "setUserId(null) 返回 false，不抛异常");
 
+        // 重放去掉「只要非浏览器 / 只要默认应用」（X 文章链接带的 0x600）：
+        // 不去掉时系统按限制过滤后解析为空（-91 START_INTENT_NOT_RESOLVED），
+        // 用户点了允许只看到「跳转已失效」。保留 NEW_TASK 等其它标志，且不改原 Intent。
+        Intent linkIntent = new Intent(Intent.ACTION_VIEW);
+        linkIntent.setFlags(0x10000600);
+        Intent linkReplay = Req.replayIntent(linkIntent);
+        eqInt(linkReplay.getFlags(), 0x10000000, "重放去掉 REQUIRE_NON_BROWSER|REQUIRE_DEFAULT，保留 NEW_TASK");
+        eqInt(linkIntent.getFlags(), 0x10000600, "原 Intent 的 flags 不被改动");
+
         System.out.println("通过 " + pass + " 项，失败 " + fail + " 项");
         if (fail > 0) {
             System.exit(1);

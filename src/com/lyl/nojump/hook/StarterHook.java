@@ -336,9 +336,11 @@ public final class StarterHook {
                                 int code = ((Integer) obj).intValue();
                                 // ActivityManager 的返回码：0 SUCCESS、1 RETURN_INTENT_TO_CALLER、
                                 // 2 TASK_TO_FRONT、3 DELIVERED_TO_TOP 都表示「这次启动成立了」；
-                                // 4 起（CANCELED / NOT_VISIBLE / …）才是系统真把这次启动挡了。
-                                // 以前只认 0，把「目标已经在栈顶，把任务带到前台」(2) 也记成了失败。
-                                if (code >= 4) {
+                                // 其余（4 起的 CANCELED，以及负数的 START_CLASS_NOT_FOUND(-92) /
+                                // START_INTENT_NOT_RESOLVED(-91) 等）都是系统真把这次启动挡了。
+                                // 以前写的是 `code >= 4`，负数全漏了 —— 重放被解析失败挡掉时
+                                // 诊断里一行都没有，用户只看到「跳转已失效」。
+                                if (code != 0 && code != 1 && code != 2 && code != 3) {
                                     Diag.log("放行结果 START=" + code);
                                     LogSink.info("放行未成功，系统返回 START=" + code);
                                     if (DiagBus.enabled()) {
@@ -720,6 +722,9 @@ public final class StarterHook {
                 // activityOptions、后台启动凭据全都还是我们这个 Bridge 的，
                 // 系统按 caller 所在进程算 resolvedCallingUid、按 resultTo 算 sourceRecord，
                 // 于是 URI 授权按我们自己的身份转授（SecurityException）、结果也没有接收方。
+                if (Diag.first("replay-snap " + entry.callerPkg + ">" + entry.targetPkg)) {
+                    Diag.log("replay-snap " + Req.describeReq(entry.request) + " | intent=" + Req.intent(entry.request));
+                }
                 if (Req.copyInto(entry.request, objRequest)) {
                     // Android 16：Intent 上带着「创建者令牌」，非创建方重放会被判成 Intent 重定向
                     // （[IntentRedirect Hardening]）。我们重放的就是用户自己点的那一次，把加固关掉。
@@ -735,6 +740,12 @@ public final class StarterHook {
                         }
                     }
                     Req.clearIntentCreator(objRequest);
+                    if (Diag.first("replay-req " + entry.callerPkg + ">" + entry.targetPkg + ">" + entry.host)) {
+                        Diag.log("replay-req entry callerUid=" + entry.callingUid + " pid=" + entry.callingPid
+                                + " real=" + entry.realUid + "/" + entry.realPid
+                                + " | before=" + Req.describeReq(objRequest)
+                                + " | intent=" + intentSafe);
+                    }
                     // 线程身份也换成原始调用方，让系统里所有「谁在启动」的判断与请求本身一致
                     StarterHook.impersonate(objRequest);
                     // 但 URI 授权校验读的是 Request.realCallingUid —— 这一跳原本记在 Bridge 头上，

@@ -1,7 +1,7 @@
 {
-  "versionCode": 20305,
-  "versionName": "2.3.5",
+  "versionCode": 20306,
+  "versionName": "2.3.6",
   "url": "https://github.com/leyulvmax/nojump/releases",
-  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v2.3.5/nojump-2.3.5.apk",
-  "note": "修 HyperOS 双开应用（小米 XSpace，userId=999）跳转不询问：以前非主用户的询问一律按 other-user 放行，双开应用点记录里的「以后询问」无效、只能写禁止规则。现在双开的询问会把这一次改道临时切到主用户拉起确认页，允许后重放再还原回分身用户（目标由 XSpace 照原样解析）；其它非主用户（企业资料等）仍照旧放行。含 2.3.4 的隐式 VIEW/浏览器修复。"
+  "urlAlt": "https://gitee.com/leyulvmax/appjump/raw/v2.3.6/nojump-2.3.6.apk",
+  "note": "修「跳转已失效，请重新操作一次」：X 等应用点击外链时 Intent 带 FLAG_ACTIVITY_REQUIRE_NON_BROWSER|FLAG_ACTIVITY_REQUIRE_DEFAULT(0x600)，系统只允许非浏览器/默认应用匹配，本机只有浏览器能接 https 时解析为空（START_INTENT_NOT_RESOLVED -91）。用户在确认框点「确定放行」后重放仍带这两个限制标志，必然失败并弹出「跳转已失效」。现在重放会去掉这两个限制标志，放行后按系统解析打开浏览器/选择器；若仍解析不到，弹「没有可打开的应用」而不再误报失效。另修：重放失败时诊断现在会记下负的 START 返回码（以前只记 >=4）。"
 }

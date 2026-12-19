@@ -589,6 +589,21 @@ public final class Req {
             intent2 = intent;
         }
         stripLaunchProtection(intent2);
+        // FLAG_ACTIVITY_REQUIRE_NON_BROWSER(1024) | FLAG_ACTIVITY_REQUIRE_DEFAULT(512)：
+        // 这两个「限制匹配」标志只在原应用自己发起的请求里成立。用户已经在确认框里点了允许，
+        // 重放时再带着它们，系统会按「只要非浏览器 / 只要默认应用」过滤解析结果 ——
+        // 本机只有浏览器能接 https 时直接解析为空（aInfo null），重放返回
+        // START_INTENT_NOT_RESOLVED(-91)，用户点什么都是「跳转已失效」。
+        // X 文章页点 myactivity.google.com 链接带的正是 0x600。
+        // 放行就是把用户批准的那次跳转真打开：去掉这两个限制，交给系统解析（选择器/默认浏览器）。
+        try {
+            int oldFlags = intent2.getFlags();
+            int newFlags = oldFlags & ~1024 & ~512;
+            if (newFlags != oldFlags) {
+                intent2.setFlags(newFlags);
+            }
+        } catch (Throwable unused) {
+        }
         return intent2;
     }
 
@@ -714,6 +729,33 @@ public final class Req {
                 field.setLong(obj, 0L);
             }
         } catch (Throwable unused) {
+        }
+    }
+
+    /** 诊断用：把 Request 上影响解析/启动的字段拼成一行（只进 Diag，不进历史记录） */
+    public static String describeReq(Object obj) {
+        if (obj == null) {
+            return "req=null";
+        }
+        try {
+            StringBuilder sb = new StringBuilder("user=").append(userId(obj))
+                    .append(" callUid=").append(intOf(fCallingUid, obj, -9))
+                    .append(" callPid=").append(intOf(fCallingPid, obj, -9))
+                    .append(" realUid=").append(intOf(fRealCallingUid, obj, -9))
+                    .append(" realPid=").append(intOf(fRealCallingPid, obj, -9))
+                    .append(" flags=").append(Integer.toHexString(intOf(fLaunchFlags, obj, 0)))
+                    .append(" rtype=").append(fResolvedType == null ? "?" : fResolvedType.get(obj))
+                    .append(" aInfo=").append(fActivityInfo == null || fActivityInfo.get(obj) == null ? "null" : "set")
+                    .append(" rInfo=").append(fResolveInfo == null || fResolveInfo.get(obj) == null ? "null" : "set")
+                    .append(" ctorUid=").append(fIntentCreatorUid == null ? "?" : intOf(fIntentCreatorUid, obj, -9))
+                    .append(" pkg=").append(callingPackage(obj));
+            Field f = findField(obj.getClass(), "filterCallingUid", "mFilterCallingUid");
+            if (f != null) {
+                sb.append(" filterUid=").append(f.getInt(obj));
+            }
+            return sb.toString();
+        } catch (Throwable th) {
+            return "describeErr=" + th;
         }
     }
 

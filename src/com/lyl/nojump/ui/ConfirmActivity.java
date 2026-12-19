@@ -1045,6 +1045,13 @@ public class ConfirmActivity extends Activity {
         intent.addFlags(65536);
         try {
             startActivity(intent);
+        } catch (android.content.ActivityNotFoundException anf) {
+            // 重放这一跳被系统解析拒绝（例如原 Intent 的限制标志让目标解析为空）：
+            // token 已经在重放里消费掉，再用 NEW_TASK 起 Bridge 只会弹出「跳转已失效」，
+            // 还会把系统的 ActivityNotFoundException 盖掉。这里直接收尾并说明没打开。
+            Log.w(K.TAG, "放行失败：系统没有可打开的目标", anf);
+            discardToken();
+            toast("没有可打开的应用");
         } catch (Throwable th) {
             Log.w(K.TAG, "放行首次失败，改用 NEW_TASK 重试", th);
             try {
